@@ -65,6 +65,27 @@ function ecrire_(db, tables) {
   });
 }
 
+// Fichiers déposés (figures, documents) : dossier privé « PRO-actif — fichiers » du Drive de la coordinatrice.
+function dossier_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('DOSSIER');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  var d = DriveApp.createFolder('PRO-actif — fichiers');
+  props.setProperty('DOSSIER', d.getId());
+  return d;
+}
+var STOCKAGE_ = {
+  enregistrer: function (nom, mime, base64, projetId) {
+    var blob = Utilities.newBlob(Utilities.base64Decode(base64), mime, nom);
+    var f = dossier_().createFile(blob);
+    f.setDescription('PRO-actif · ' + projetId);
+    return f.getId();
+  },
+  lire: function (driveId) {
+    return Utilities.base64Encode(DriveApp.getFileById(driveId).getBlob().getBytes());
+  }
+};
+
 function repondre_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -76,7 +97,7 @@ function doPost(e) {
   verrou.waitLock(20000);
   try {
     var db = lire_();
-    var r = ProActifCore.traiter(db, req, hash_);
+    var r = ProActifCore.traiter(db, req, hash_, STOCKAGE_);
     if (r.changes.length) ecrire_(db, r.changes);
     return repondre_(r.reponse);
   } finally {
@@ -86,6 +107,14 @@ function doPost(e) {
 
 function doGet() {
   return repondre_({ ok: true, service: 'PRO-actif' });
+}
+
+/** À exécuter une fois après une mise à jour : crée les onglets manquants et autorise le Drive (sans changer de code). */
+function mettreAJour() {
+  var db = lire_();
+  ecrire_(db, Object.keys(ProActifCore.TABLES));
+  dossier_();
+  Logger.log('Onglets à jour, dossier de fichiers prêt.');
 }
 
 /** À exécuter une seule fois : crée les onglets et le compte coordinatrice. */
@@ -100,5 +129,6 @@ function initialiser() {
   }
   admin.code_hash = hash_(code);
   ecrire_(db, tables);
+  dossier_();
   Logger.log('Code coordinatrice (à garder, il ne sera plus affiché) : ' + code);
 }

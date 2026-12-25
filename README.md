@@ -14,3 +14,12 @@ Règles : chaque projet est indépendant sauf s'il est marqué « commun avec Th
 3. Exécuter `initialiser` (autoriser) : le code coordinatrice s'affiche dans le journal d'exécution.
 4. Déployer > Nouveau déploiement > Application Web — exécuter en tant que : moi ; accès : tout le monde.
 5. Copier l'URL dans `config.js`.
+
+
+## v3 (déc. 2026)
+
+- Accueil : cartes déplaçables (poignée) et épinglables, échéances proches en haut, filtres En cours / Archivés / Overview / SIGAPS, recherche par sujet ou participant.
+- Projet : Aperçu (avancement, frise, auteurs réordonnables, liens), Tâches, Bibliographie (PubMed / Crossref), Résultats (tableaux, graphes, figures, mise en page aux formats des revues), Article (versions, commentaires, régénération par Zita), Publication, Échéances, Échanges (questions, Zita, relecture de thèse), Journal & idées.
+- Droits : lecture, relecteur (commente), contributeur (interne : dépose, réalise ses tâches), coordinatrice.
+- Fichiers déposés : dossier privé « PRO-actif — fichiers » du Drive de la coordinatrice (via Apps Script).
+- Après avoir recollé `apps-script/a-coller.gs`, exécuter une fois `mettreAJour` (crée les onglets, autorise le Drive), puis déployer une nouvelle version.
