@@ -1,26 +1,42 @@
-// PRO-actif — fichier unique à coller dans Code.gs (généré : core.js + apps-script/Code.gs)
+// PRO-actif v2 — fichier unique à coller dans Code.gs (généré : core.js + apps-script/Code.gs)
 /*
- * PRO-actif — moteur commun.
- * Le même fichier tourne dans le navigateur (mode démo) et dans Google Apps Script
- * (copié tel quel dans le projet Apps Script, fichier « core.gs »).
+ * PRO-actif — moteur commun (v2).
+ * Tourne dans le navigateur (mode démo) et dans Google Apps Script (collé dans Code.gs).
  * Il ne touche ni au réseau ni au stockage : il reçoit les tables, les modifie
  * et dit lesquelles ont changé.
  */
 var ProActifCore = (function () {
   var TABLES = {
-    projets: ['id', 'titre', 'statut', 'etape', 'echeance', 'echeance_libelle', 'description',
-      'porteur', 'commun_thomas', 'aveugle', 'liens', 'maj'],
+    projets: ['id', 'titre', 'type', 'statut', 'etape', 'description', 'porteur',
+      'commun_thomas', 'aveugle', 'liens', 'maj'],
     participants: ['id', 'nom', 'email', 'role', 'code_hash', 'actif'],
     acces: ['participant_id', 'projet_id', 'droit'],
+    auteurs: ['id', 'projet_id', 'ordre', 'nom', 'affiliation', 'role', 'participant_id', 'email'],
+    documents: ['id', 'projet_id', 'categorie', 'titre', 'lien', 'version', 'date'],
+    soumissions: ['id', 'projet_id', 'revue', 'impact', 'reference', 'date_soumission', 'decision', 'date_decision', 'notes'],
+    cibles: ['id', 'projet_id', 'rang', 'revue', 'impact', 'notes', 'statut'],
+    echeances: ['id', 'projet_id', 'evenement', 'nature', 'date', 'statut', 'notes'],
     journal: ['id', 'projet_id', 'date', 'auteur', 'type', 'texte'],
     idees: ['id', 'projet_id', 'date', 'auteur', 'texte', 'statut', 'partagee_le']
   };
 
-  var STATUTS_PROJET = ['Idée', 'En préparation', 'Démarches éthiques', 'Recueil en cours',
-    'Lecture en cours', 'Analyse', 'Rédaction', 'Soumis', 'En révision', 'Accepté', 'Publié', 'En pause'];
-  var TYPES_JOURNAL = ['Étape terminée', 'Modification', 'Remarque', 'Proposition', 'Décision'];
-  var STATUTS_IDEE = ['Idée', 'À partager', 'Partagée', 'Retenue', 'Écartée'];
-  var DROITS = ['lecture', 'contributeur'];
+  var LISTES = {
+    types: ['Étude originale', 'Thèse / mémoire', 'Revue sur commande', 'Case report', 'Chapitre / ouvrage', 'Éditorial', 'Autre'],
+    statuts: ['Idée', 'Protocole', 'Démarches éthiques', 'Recueil', 'Lecture', 'Analyse', 'Rédaction',
+      'Relecture co-auteurs', 'Soumis', 'En révision', 'Refusé — à resoumettre', 'Accepté', 'Publié', 'En pause'],
+    typesJournal: ['Étape terminée', 'Modification', 'Remarque', 'Proposition', 'Décision'],
+    statutsIdee: ['Idée', 'À partager', 'Partagée', 'Retenue', 'Écartée'],
+    droits: ['lecture', 'contributeur'],
+    rolesAuteur: ['Premier auteur', 'Co-premier auteur', 'Co-auteur', 'Dernier auteur', 'Auteur correspondant', 'Encadrement'],
+    categoriesDoc: ['Protocole', 'Éthique', 'Données (sans patient)', 'Résultats', 'Article', 'Abstract', 'Poster', 'Reviews', 'Réponse aux reviewers', 'Autre'],
+    decisions: ['En évaluation', 'Refus sans review', 'Refus après review', 'Révision mineure', 'Révision majeure', 'Révision soumise', 'Accepté', 'Publié', 'Retiré'],
+    statutsCible: ['À tenter', 'Tentée', 'Écartée'],
+    natures: ['Abstract', 'Poster / EPOS', 'Présentation', 'Manuscrit', 'Révision', 'Comité / éthique', 'Autre'],
+    statutsEcheance: ['À faire', 'Fait', 'Abandonné']
+  };
+
+  // Tables rattachées à un projet et éditées par la coordinatrice.
+  var SOUS_TABLES = { auteurs: 'au', documents: 'd', soumissions: 's', cibles: 'c', echeances: 'e' };
 
   function nouvelId(prefixe) {
     return prefixe + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -32,11 +48,11 @@ var ProActifCore = (function () {
   }
   function oui(v) { return v === true || v === 'oui' || v === 'TRUE' || v === 'true'; }
   function erreur(msg) { var e = new Error(msg); e.utilisateur = true; throw e; }
-
   function trouver(liste, id) {
     for (var i = 0; i < liste.length; i++) if (liste[i].id === id) return liste[i];
     return null;
   }
+  function dans(liste, v, defaut) { return liste.indexOf(v) >= 0 ? v : defaut; }
 
   function identifier(db, code, hash) {
     code = texte(code, 200);
@@ -48,9 +64,7 @@ var ProActifCore = (function () {
     }
     erreur('Code inconnu ou désactivé.');
   }
-
   function estAdmin(me) { return me.role === 'admin'; }
-
   function droitSur(db, me, projetId) {
     if (estAdmin(me)) return 'admin';
     for (var i = 0; i < db.acces.length; i++) {
@@ -59,7 +73,6 @@ var ProActifCore = (function () {
     }
     return null;
   }
-
   function exiger(db, me, projetId, niveau) {
     var d = droitSur(db, me, projetId);
     if (!d) erreur('Ce projet ne vous est pas ouvert.');
@@ -67,21 +80,24 @@ var ProActifCore = (function () {
     if (niveau === 'admin' && d !== 'admin') erreur('Réservé à la coordinatrice.');
     return d;
   }
+  function toucher(db, pid) { var p = trouver(db.projets, pid); if (p) p.maj = maintenant(); }
+  function noter(db, pid, auteur, type, t) {
+    db.journal.push({ id: nouvelId('j'), projet_id: pid, date: maintenant(), auteur: auteur, type: type, texte: t });
+  }
 
   function etat(db, me) {
-    var visibles = db.projets.filter(function (p) { return !!droitSur(db, me, p.id); });
     var ids = {};
-    visibles.forEach(function (p) { ids[p.id] = droitSur(db, me, p.id); });
+    db.projets.forEach(function (p) { var d = droitSur(db, me, p.id); if (d) ids[p.id] = d; });
+    var filtre = function (t) { return db[t].filter(function (r) { return ids[r.projet_id]; }); };
     var res = {
       me: { id: me.id, nom: me.nom, role: me.role },
-      projets: visibles.map(function (p) {
-        var c = {}; for (var k in p) c[k] = p[k];
-        c.droit = ids[p.id];
-        return c;
+      projets: db.projets.filter(function (p) { return ids[p.id]; }).map(function (p) {
+        var c = {}; for (var k in p) c[k] = p[k]; c.droit = ids[p.id]; return c;
       }),
-      journal: db.journal.filter(function (j) { return ids[j.projet_id]; }),
-      idees: db.idees.filter(function (j) { return ids[j.projet_id]; }),
-      listes: { statuts: STATUTS_PROJET, types: TYPES_JOURNAL, statutsIdee: STATUTS_IDEE, droits: DROITS }
+      auteurs: filtre('auteurs'), documents: filtre('documents'), soumissions: filtre('soumissions'),
+      cibles: filtre('cibles'), journal: filtre('journal'), idees: filtre('idees'),
+      echeances: db.echeances.filter(function (r) { return ids[r.projet_id] || (estAdmin(me) && !r.projet_id); }),
+      listes: LISTES
     };
     if (estAdmin(me)) {
       res.participants = db.participants.map(function (p) {
@@ -89,9 +105,7 @@ var ProActifCore = (function () {
       });
       res.acces = db.acces.slice();
     } else {
-      // Un participant voit qui d'autre suit ses projets (noms seulement).
-      var noms = {};
-      db.participants.forEach(function (p) { noms[p.id] = p.nom; });
+      var noms = {}; db.participants.forEach(function (p) { noms[p.id] = p.nom; });
       res.acces = db.acces.filter(function (a) { return ids[a.projet_id]; });
       res.participants = res.acces.map(function (a) { return a.participant_id; })
         .filter(function (v, i, t) { return t.indexOf(v) === i; })
@@ -101,14 +115,33 @@ var ProActifCore = (function () {
   }
 
   function genererCode() {
-    var alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    var s = '';
+    var alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', s = '';
     for (var i = 0; i < 12; i++) {
       s += alpha.charAt(Math.floor(Math.random() * alpha.length));
       if (i === 3 || i === 7) s += '-';
     }
     return s;
   }
+
+  // Nettoie une ligne de sous-table selon sa table.
+  function nettoyer(table, d) {
+    var L = LISTES;
+    switch (table) {
+      case 'auteurs': return { ordre: String(parseInt(d.ordre, 10) || 99), nom: texte(d.nom, 160), affiliation: texte(d.affiliation, 400),
+        role: dans(L.rolesAuteur, d.role, 'Co-auteur'), participant_id: texte(d.participant_id, 60), email: texte(d.email, 200) };
+      case 'documents': return { categorie: dans(L.categoriesDoc, d.categorie, 'Autre'), titre: texte(d.titre, 200),
+        lien: texte(d.lien, 1000), version: texte(d.version, 40), date: texte(d.date, 10) };
+      case 'soumissions': return { revue: texte(d.revue, 200), impact: texte(d.impact, 20), reference: texte(d.reference, 80),
+        date_soumission: texte(d.date_soumission, 10), decision: dans(L.decisions, d.decision, 'En évaluation'),
+        date_decision: texte(d.date_decision, 10), notes: texte(d.notes, 3000) };
+      case 'cibles': return { rang: String(parseInt(d.rang, 10) || 9), revue: texte(d.revue, 200), impact: texte(d.impact, 20),
+        notes: texte(d.notes, 1000), statut: dans(L.statutsCible, d.statut, 'À tenter') };
+      case 'echeances': return { evenement: texte(d.evenement, 200), nature: dans(L.natures, d.nature, 'Autre'),
+        date: texte(d.date, 10), statut: dans(L.statutsEcheance, d.statut, 'À faire'), notes: texte(d.notes, 1000) };
+    }
+    erreur('Table inconnue.');
+  }
+  var TITRE_REQUIS = { auteurs: 'nom', documents: 'lien', soumissions: 'revue', cibles: 'revue', echeances: 'evenement' };
 
   var ACTIONS = {
     etat: function () { return { changes: [] }; },
@@ -123,59 +156,73 @@ var ProActifCore = (function () {
       if (!p) { p = { id: nouvelId('p') }; db.projets.push(p); }
       var avant = { statut: p.statut, etape: p.etape };
       p.titre = titre;
-      p.statut = STATUTS_PROJET.indexOf(d.statut) >= 0 ? d.statut : 'Idée';
+      p.type = dans(LISTES.types, d.type, 'Étude originale');
+      p.statut = dans(LISTES.statuts, d.statut, 'Idée');
       p.etape = texte(d.etape, 500);
-      p.echeance = texte(d.echeance, 10);
-      p.echeance_libelle = texte(d.echeance_libelle, 200);
       p.description = texte(d.description, 3000);
       p.porteur = texte(d.porteur, 200);
       p.commun_thomas = oui(d.commun_thomas) ? 'oui' : 'non';
       p.aveugle = oui(d.aveugle) ? 'oui' : 'non';
       p.liens = texte(d.liens, 3000);
       p.maj = maintenant();
-      var changes = ['projets'];
-      var resume = nouveau ? 'Projet créé.' : null;
+      var resume = nouveau ? 'Projet créé.' : '';
       if (!nouveau && avant.statut !== p.statut) resume = 'Statut : ' + (avant.statut || '—') + ' → ' + p.statut + '.';
-      if (!nouveau && avant.etape !== p.etape && p.etape) resume = (resume ? resume + ' ' : '') + 'Étape : ' + p.etape;
-      if (resume) {
-        db.journal.push({ id: nouvelId('j'), projet_id: p.id, date: maintenant(), auteur: me.nom, type: 'Modification', texte: resume });
-        changes.push('journal');
-      }
-      return { changes: changes, id: p.id };
+      if (!nouveau && avant.etape !== p.etape && p.etape) resume += (resume ? ' ' : '') + 'Étape : ' + p.etape;
+      if (resume) noter(db, p.id, me.nom, 'Modification', resume);
+      return { changes: resume ? ['projets', 'journal'] : ['projets'], id: p.id };
     },
 
-    supprimerProjet: function (db, me, d) {
+    enregistrer: function (db, me, d) {
+      var table = d.table;
+      if (!SOUS_TABLES[table]) erreur('Table inconnue.');
       if (!estAdmin(me)) erreur('Réservé à la coordinatrice.');
-      var p = trouver(db.projets, d.id);
-      if (!p) erreur('Projet introuvable.');
-      p.statut = 'En pause';
-      p.maj = maintenant();
-      return { changes: ['projets'] };
+      var l = d.ligne || {};
+      var pid = texte(l.projet_id, 60);
+      if (pid && !trouver(db.projets, pid)) erreur('Projet introuvable.');
+      if (!pid && table !== 'echeances') erreur('Projet manquant.');
+      var propre = nettoyer(table, l);
+      if (!propre[TITRE_REQUIS[table]]) erreur('Champ obligatoire manquant.');
+      var r = l.id ? trouver(db[table], l.id) : null;
+      if (l.id && !r) erreur('Ligne introuvable.');
+      var nouveau = !r;
+      if (!r) { r = { id: nouvelId(SOUS_TABLES[table]), projet_id: pid }; db[table].push(r); }
+      var ancienneDecision = r.decision;
+      for (var k in propre) r[k] = propre[k];
+      r.projet_id = pid;
+      var changes = [table];
+      if (pid) { toucher(db, pid); changes.push('projets'); }
+      if (table === 'soumissions' && pid && (nouveau || ancienneDecision !== r.decision)) {
+        noter(db, pid, me.nom, 'Étape terminée', (nouveau ? 'Soumission : ' : 'Décision : ') + r.revue + ' — ' + r.decision + '.');
+        changes.push('journal');
+      }
+      return { changes: changes, id: r.id };
+    },
+
+    supprimer: function (db, me, d) {
+      if (!estAdmin(me)) erreur('Réservé à la coordinatrice.');
+      var table = d.table;
+      if (!SOUS_TABLES[table] && table !== 'journal' && table !== 'idees') erreur('Table inconnue.');
+      db[table] = db[table].filter(function (r) { return r.id !== d.id; });
+      return { changes: [table] };
     },
 
     ajouterJournal: function (db, me, d) {
       var droit = exiger(db, me, d.projet_id, 'contributeur');
       var t = texte(d.texte, 3000);
       if (!t) erreur('Le texte est vide.');
-      var type = TYPES_JOURNAL.indexOf(d.type) >= 0 ? d.type : 'Remarque';
-      // Seule la coordinatrice note une décision ou une étape terminée.
+      var type = dans(LISTES.typesJournal, d.type, 'Remarque');
       if (droit !== 'admin' && (type === 'Décision' || type === 'Étape terminée')) type = 'Proposition';
-      db.journal.push({ id: nouvelId('j'), projet_id: d.projet_id, date: maintenant(), auteur: me.nom, type: type, texte: t });
-      var p = trouver(db.projets, d.projet_id); if (p) p.maj = maintenant();
+      noter(db, d.projet_id, me.nom, type, t);
+      toucher(db, d.projet_id);
       return { changes: ['journal', 'projets'] };
-    },
-
-    supprimerJournal: function (db, me, d) {
-      if (!estAdmin(me)) erreur('Réservé à la coordinatrice.');
-      db.journal = db.journal.filter(function (j) { return j.id !== d.id; });
-      return { changes: ['journal'] };
     },
 
     ajouterIdee: function (db, me, d) {
       exiger(db, me, d.projet_id, 'contributeur');
       var t = texte(d.texte, 2000);
       if (!t) erreur("L'idée est vide.");
-      var statut = (estAdmin(me) && d.statut === 'À partager') ? 'À partager' : 'Idée';
+      var p = trouver(db.projets, d.projet_id);
+      var statut = (estAdmin(me) && d.statut === 'À partager' && p && oui(p.commun_thomas)) ? 'À partager' : 'Idée';
       db.idees.push({ id: nouvelId('i'), projet_id: d.projet_id, date: maintenant(), auteur: me.nom, texte: t, statut: statut, partagee_le: '' });
       return { changes: ['idees'] };
     },
@@ -184,10 +231,10 @@ var ProActifCore = (function () {
       if (!estAdmin(me)) erreur('Réservé à la coordinatrice.');
       var i = trouver(db.idees, d.id);
       if (!i) erreur('Idée introuvable.');
-      if (STATUTS_IDEE.indexOf(d.statut) < 0) erreur('Statut inconnu.');
+      if (LISTES.statutsIdee.indexOf(d.statut) < 0) erreur('Statut inconnu.');
       if (d.statut === 'À partager') {
         var p = trouver(db.projets, i.projet_id);
-        if (!p || !oui(p.commun_thomas)) erreur("Ce projet n'est pas marqué comme commun avec Thomas : rien n'est partagé avec Benoît.");
+        if (!p || !oui(p.commun_thomas)) erreur("Ce projet n'est pas commun avec Thomas : rien n'est partagé avec Benoît.");
       }
       i.statut = d.statut;
       if (d.statut === 'Partagée' && !i.partagee_le) i.partagee_le = maintenant();
@@ -203,14 +250,19 @@ var ProActifCore = (function () {
       if (!p) {
         p = { id: nouvelId('u'), role: 'participant', actif: 'oui' };
         db.participants.push(p);
-        code = genererCode();
-        p.code_hash = this._hash(code);
+        code = genererCode(); p.code_hash = this._hash(code);
       }
       p.nom = nom;
       p.email = texte(d.email, 200);
       if (p.id !== me.id) p.actif = (d.actif === undefined || oui(d.actif)) ? 'oui' : 'non';
       if (d.nouveauCode && p.id !== me.id) { code = genererCode(); p.code_hash = this._hash(code); }
-      return { changes: ['participants'], id: p.id, code: code };
+      var changes = ['participants'];
+      // Relie l'auteur indiqué à ce participant.
+      if (d.auteur_id) {
+        var a = trouver(db.auteurs, d.auteur_id);
+        if (a) { a.participant_id = p.id; changes.push('auteurs'); }
+      }
+      return { changes: changes, id: p.id, code: code };
     },
 
     definirAcces: function (db, me, d) {
@@ -218,25 +270,18 @@ var ProActifCore = (function () {
       if (!trouver(db.participants, d.participant_id)) erreur('Participant introuvable.');
       if (!trouver(db.projets, d.projet_id)) erreur('Projet introuvable.');
       db.acces = db.acces.filter(function (a) { return !(a.participant_id === d.participant_id && a.projet_id === d.projet_id); });
-      if (DROITS.indexOf(d.droit) >= 0) db.acces.push({ participant_id: d.participant_id, projet_id: d.projet_id, droit: d.droit });
+      if (LISTES.droits.indexOf(d.droit) >= 0) db.acces.push({ participant_id: d.participant_id, projet_id: d.projet_id, droit: d.droit });
       return { changes: ['acces'] };
     }
   };
 
-  /**
-   * Traite une requête.
-   * @param db    {projets, participants, acces, journal, idees} (listes d'objets)
-   * @param req   {code, action, donnees}
-   * @param hash  fonction(code) -> empreinte
-   * @return {reponse, changes}
-   */
   function traiter(db, req, hash) {
     try {
+      Object.keys(TABLES).forEach(function (t) { if (!db[t]) db[t] = []; });
       var me = identifier(db, req.code, hash);
       var fn = ACTIONS[req.action];
       if (!fn) erreur('Action inconnue.');
-      var ctx = { _hash: hash };
-      var r = fn.call(ctx, db, me, req.donnees || {});
+      var r = fn.call({ _hash: hash }, db, me, req.donnees || {});
       var rep = { ok: true, etat: etat(db, me) };
       if (r.code) rep.code = r.code;
       if (r.id) rep.id = r.id;
@@ -246,7 +291,7 @@ var ProActifCore = (function () {
     }
   }
 
-  return { TABLES: TABLES, traiter: traiter, genererCode: genererCode };
+  return { TABLES: TABLES, LISTES: LISTES, traiter: traiter, genererCode: genererCode };
 })();
 
 if (typeof module !== 'undefined') module.exports = ProActifCore;
