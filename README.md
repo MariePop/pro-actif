@@ -10,7 +10,7 @@ Règles : chaque projet est indépendant sauf s'il est marqué « commun avec Th
 
 ## Installer le serveur (une fois)
 1. Ouvrir le Google Sheet « PRO-actif — données » > Extensions > Apps Script.
-2. Coller `apps-script/Code.gs` dans `Code.gs`, créer un fichier `core.gs` et y coller `core.js`.
+2. Remplacer tout le contenu de `Code.gs` par `apps-script/a-coller.gs` (core.js + Code.gs réunis).
 3. Exécuter `initialiser` (autoriser) : le code coordinatrice s'affiche dans le journal d'exécution.
 4. Déployer > Nouveau déploiement > Application Web — exécuter en tant que : moi ; accès : tout le monde.
 5. Copier l'URL dans `config.js`.
