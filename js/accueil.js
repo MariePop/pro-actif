@@ -274,13 +274,15 @@
     pubs.forEach(function (p) { if (p.annee) { annees[p.annee] = annees[p.annee] || { n: 0, pts: 0 }; annees[p.annee].n++; annees[p.annee].pts += parseFloat(p.points) || 0; } });
     var cles = Object.keys(annees).sort();
     var parAn = cles.map(function (a) { return { nom: a, valeur: connus ? annees[a].pts : annees[a].n, detail: annees[a].n + ' publication(s)' }; });
+    var officiels = pubs.filter(function (p) { return p.source === 'SIGAPS'; }).length;
+    var releve = (pubs.map(function (p) { var m = /relevé (\d\d\/\d\d\/\d{4})/.exec(p.note || ''); return m ? m[1] : ''; }).filter(Boolean)[0]) || '';
     var sigapsDem = (S.etat.demandes || []).filter(function (q) { return q.type === 'Analyse' && /SIGAPS/i.test(q.texte) && q.statut !== 'Traitée'; }).length;
 
     return '<div class="sigaps-tete"><div><h2>Bibliographie et score SIGAPS</h2>' +
       '<p class="muted petit">Points estimés : coefficient de rang (1er ou dernier 4, 2e ou avant-dernier 3, 3e 2, autres 1) × catégorie de la revue (A 8, B 6, C 4, D 3, E 2, NC 1). Les chiffres officiels sont ceux de SIGAPS.</p></div>' +
       '<div class="boutons"><button class="btn" id="btn-sigaps-maj"' + (sigapsDem ? ' disabled' : '') + '>' + (sigapsDem ? 'Relevé SIGAPS demandé' : 'Relever mon SIGAPS') + '</button>' +
       '<button class="btn btn-plein" id="btn-pub-ajout">Ajouter une publication</button></div></div>' +
-      '<div class="tuiles">' + tuile(pubs.length, 'publications') + tuile(connus ? Math.round(total) : '—', 'points SIGAPS (estimés)', '', connus + ' publication(s) avec catégorie connue') +
+      '<div class="tuiles">' + tuile(pubs.length, 'publications') + tuile(connus ? Math.round(total) : '—', officiels === connus && connus ? 'points SIGAPS' : 'points SIGAPS (estimés)', '', officiels === connus && connus ? 'Relevé sur SIGAPS' + (releve ? ' le ' + releve : '') : connus + ' publication(s) avec catégorie connue') +
       tuile(premier, 'en 1er ou dernier auteur') + tuile(pubs.length - connus, 'sans catégorie', pubs.length - connus ? 'attention' : '', 'À compléter depuis SIGAPS') + '</div>' +
       (parAn.length ? '<section class="bloc-graphe"><h2>' + (connus ? 'Points par année' : 'Publications par année') + '</h2>' + PA.G.barresV(parAn, { unite: connus ? 'points' : 'publication(s)' }) + '</section>' : '') +
       '<section class="bloc-graphe"><div class="titre-section"><h2>Exporter</h2></div><p class="muted petit">Pour un CV ou un dossier : liste numérotée au format Vancouver, ou fichiers pour Zotero / EndNote.</p>' +
