@@ -8,6 +8,7 @@
   // ---------- Connexion ----------
   function montrerConnexion() {
     $('vue-accueil').hidden = true;
+    $('vue-projet').hidden = true;
     $('vue-connexion').hidden = false;
     $('note-demo').hidden = !PA.DEMO;
     $('code').value = '';
@@ -22,7 +23,7 @@
   });
   $('btn-quitter').addEventListener('click', function () {
     PA.lsSet(CLE_CODE, null); S.code = null; S.etat = null; S.filtre = 'cours'; S.recherche = ''; $('recherche').value = '';
-    PA.fermerPanneau(); montrerConnexion();
+    PA.fermerProjet(true); montrerConnexion();
   });
   $('btn-actualiser').addEventListener('click', function () {
     PA.appeler('etat').then(PA.puis('À jour')).catch(PA.echec);
@@ -32,10 +33,11 @@
     $('vue-accueil').hidden = false;
     $('bandeau-demo').hidden = !PA.DEMO;
     PA.rendre();
+    PA.depuisAdresse();
   }
 
   // ---------- Ordre et épingles ----------
-  // Coordinatrice : enregistrés dans le Sheet. Participants : gardés sur leur appareil.
+  // MPT : enregistrés dans le Sheet. Participants : gardés sur leur appareil.
   function epingle(p) {
     if (PA.admin()) return oui(p.epingle);
     return (PA.lsGet(CLE_EPINGLE) || '').split(',').indexOf(p.id) >= 0;
@@ -94,7 +96,7 @@
   function rendre() {
     if (!S.etat) return;
     var e = S.etat;
-    $('bonjour').textContent = e.me.nom + (PA.admin() ? ' · coordinatrice' : '');
+    $('bonjour').textContent = PA.admin() ? 'MPT · tous les projets' : e.me.nom;
     $('btn-participants').hidden = !PA.admin();
     var filtres = FILTRES.filter(function (f) { return !f.admin || PA.admin(); });
     if (!filtres.some(function (f) { return f.id === S.filtre; })) S.filtre = 'cours';
@@ -113,7 +115,7 @@
     else vue.innerHTML = vueCartes(S.filtre === 'archives');
     activerTri();
     rendreLaterale();
-    if (S.projetOuvert) PA.rendrePanneau();
+    if (S.projetOuvert) PA.rendreProjet();
   }
   PA.surRendu(rendre);
 
@@ -122,12 +124,11 @@
     var ech = PA.prochaineEcheance(p.id), j = ech ? PA.joursAvant(ech.date) : null;
     var auteurs = de('auteurs', p.id).sort(PA.parNum('ordre'));
     var taches = de('taches', p.id), faites = taches.filter(function (t) { return t.statut !== 'À faire'; }).length;
-    var attente = de('commentaires', p.id).filter(function (k) { return k.statut === 'En attente'; }).length +
-      de('demandes', p.id).filter(function (q) { return q.statut !== 'Traitée'; }).length;
+    var attente = de('demandes', p.id).filter(function (q) { return q.statut !== 'Traitée' && ['Question', 'Aide', 'Relecture de thèse'].indexOf(q.type) >= 0; }).length +
+      de('taches', p.id).filter(function (t) { return t.statut === 'Terminée' || t.statut === 'Aide demandée'; }).length;
     var flags = '';
-    if (oui(p.commun_thomas) && PA.admin()) flags += '<span class="puce thomas">Thomas</span>';
     if (oui(p.aveugle)) flags += '<span class="puce aveugle">Aveugle</span>';
-    if (attente && PA.admin()) flags += '<span class="puce info">' + attente + ' à traiter</span>';
+    if (attente && PA.investigateur(p)) flags += '<span class="puce info">' + attente + ' à traiter</span>';
     var cls = j === null ? '' : j < 0 ? 'retard' : j <= 14 ? 'urgent' : j <= 45 ? 'bientot' : '';
     return '<article class="carte" data-projet="' + esc(p.id) + '" tabindex="0">' +
       '<div class="carte-haut"><span class="surtitre">' + esc(p.type) + '</span>' +
@@ -201,10 +202,10 @@
     if (ev.target.closest('#btn-pub-ajout')) { fenetreAjoutPublication(); return; }
     if (ev.target.closest('#btn-sigaps-maj')) { demanderSigaps(); return; }
     var c = ev.target.closest('[data-projet]');
-    if (c && !ev.target.closest('a')) PA.ouvrirPanneau(c.getAttribute('data-projet'));
+    if (c && !ev.target.closest('a')) PA.ouvrirProjet(c.getAttribute('data-projet'));
   });
   $('vue-principale').addEventListener('keydown', function (ev) {
-    if (ev.key === 'Enter' && ev.target.classList.contains('carte')) PA.ouvrirPanneau(ev.target.getAttribute('data-projet'));
+    if (ev.key === 'Enter' && ev.target.classList.contains('carte')) PA.ouvrirProjet(ev.target.getAttribute('data-projet'));
   });
   $('btn-nouveau').addEventListener('click', function () { PA.fenetreProjet(null); });
   $('btn-participants').addEventListener('click', function () { PA.fenetreParticipants(); });
@@ -378,11 +379,11 @@
     var e = S.etat, h = '';
     if (PA.admin()) {
       var items = [];
-      (e.demandes || []).filter(function (q) { return q.statut !== 'Traitée' && ['Question', 'Relecture de thèse'].indexOf(q.type) >= 0; }).forEach(function (q) {
+      (e.demandes || []).filter(function (q) { return q.statut !== 'Traitée' && ['Question', 'Aide', 'Relecture de thèse'].indexOf(q.type) >= 0; }).forEach(function (q) {
         items.push({ pid: q.projet_id, onglet: 'echanges', quoi: q.type + ' de ' + q.auteur, detail: q.texte || q.lien });
       });
-      (e.commentaires || []).filter(function (k) { return k.statut === 'En attente'; }).forEach(function (k) {
-        items.push({ pid: k.projet_id, onglet: 'article', quoi: 'Commentaire de ' + k.auteur, detail: k.texte });
+      (e.taches || []).filter(function (t) { return t.statut === 'Aide demandée'; }).forEach(function (t) {
+        items.push({ pid: t.projet_id, onglet: 'taches', quoi: 'Aide demandée', detail: t.titre + ' · ' + PA.nomDe(t.participant_id) });
       });
       (e.taches || []).filter(function (t) { return t.statut === 'Terminée'; }).forEach(function (t) {
         items.push({ pid: t.projet_id, onglet: 'taches', quoi: 'Tâche terminée à valider', detail: t.titre + ' · ' + PA.nomDe(t.participant_id) });
@@ -410,11 +411,11 @@
   $('laterale').addEventListener('click', function (ev) {
     var b;
     if (ev.target.closest('#btn-echeance-globale')) { PA.fenetreLigne('echeances', { projet_id: '', source: 'Congrès' }); return; }
-    if ((b = ev.target.closest('[data-ouvrir]'))) { PA.ouvrirPanneau(b.getAttribute('data-ouvrir'), b.getAttribute('data-onglet')); return; }
+    if ((b = ev.target.closest('[data-ouvrir]'))) { PA.ouvrirProjet(b.getAttribute('data-ouvrir'), b.getAttribute('data-onglet')); return; }
     if ((b = ev.target.closest('[data-echeance]'))) {
       var x = PA.ligne('echeances', b.getAttribute('data-echeance'));
       if (!x) return;
-      if (x.projet_id) PA.ouvrirPanneau(x.projet_id, 'echeances');
+      if (x.projet_id) PA.ouvrirProjet(x.projet_id, 'echeances');
       else if (PA.admin()) PA.fenetreLigne('echeances', x);
     }
   });

@@ -1,73 +1,96 @@
 /*
- * PRO-actif — moteur commun (v3).
+ * PRO-actif — moteur commun (v4).
  * Tourne dans le navigateur (mode démo) et dans Google Apps Script (collé dans Code.gs).
- * Il reçoit les tables, les modifie et dit lesquelles ont changé. Les fichiers
- * (figures, documents déposés) passent par un « stockage » fourni par l'hôte.
+ * Il reçoit les tables, les modifie et dit lesquelles ont changé. Les fichiers passent
+ * par un « stockage » fourni par l'hôte ; les mails de Zita sont renvoyés à l'hôte, qui les envoie.
+ *
+ * Droits :
+ * - MPT (compte admin) : tout.
+ * - Investigateur (principal ou secondaire) : porteur du projet. Attribue les tâches, valide le
+ *   protocole, lance la revue de littérature, l'analyse, le poster, la rédaction, envoie en relecture.
+ * - Collaborateur : voit tout le projet, réalise ses tâches, dépose des fichiers, ajoute des articles.
+ * - Co-auteur : pas d'accès à la plateforme ; reçoit par mail le lien Drive pour la relecture.
  */
 var ProActifCore = (function () {
   var TABLES = {
     projets: ['id', 'titre', 'titre_long', 'type', 'statut', 'etape', 'description', 'porteur',
-      'commun_thomas', 'aveugle', 'liens', 'synthese', 'epingle', 'ordre', 'maj'],
+      'commun_thomas', 'aveugle', 'liens', 'synthese', 'epingle', 'ordre', 'maj',
+      'protocole_resume', 'protocole_lien', 'protocole_statut', 'protocole_version', 'protocole_valide_le', 'protocole_valide_par',
+      'poster_choix', 'poster_format_type', 'poster_congres', 'poster_format', 'revue_choisie', 'article_dossier'],
     participants: ['id', 'nom', 'email', 'role', 'code_hash', 'actif'],
     acces: ['participant_id', 'projet_id', 'droit'],
-    auteurs: ['id', 'projet_id', 'ordre', 'nom', 'affiliation', 'role', 'participant_id', 'email'],
-    documents: ['id', 'projet_id', 'categorie', 'titre', 'lien', 'version', 'date', 'fichier_id', 'ajoute_par'],
-    soumissions: ['id', 'projet_id', 'revue', 'impact', 'reference', 'date_soumission', 'decision', 'date_decision', 'notes'],
-    cibles: ['id', 'projet_id', 'rang', 'revue', 'impact', 'scope', 'notes', 'statut'],
-    echeances: ['id', 'projet_id', 'evenement', 'nature', 'date', 'statut', 'notes', 'source', 'lien'],
+    auteurs: ['id', 'projet_id', 'ordre', 'nom', 'affiliation', 'role', 'participant_id', 'email', 'auteur', 'contact_id'],
+    contacts: ['id', 'nom', 'email', 'affiliation', 'participant_id', 'maj'],
+    documents: ['id', 'projet_id', 'categorie', 'titre', 'lien', 'version', 'date', 'fichier_id', 'ajoute_par', 'statut'],
+    soumissions: ['id', 'projet_id', 'revue', 'impact', 'reference', 'date_soumission', 'decision', 'date_decision', 'notes', 'date_limite'],
+    cibles: ['id', 'projet_id', 'rang', 'revue', 'impact', 'scope', 'notes', 'statut', 'quartile', 'source', 'justification'],
+    echeances: ['id', 'projet_id', 'evenement', 'nature', 'date', 'statut', 'notes', 'source', 'lien', 'dernier_rappel'],
     journal: ['id', 'projet_id', 'date', 'auteur', 'type', 'texte'],
     idees: ['id', 'projet_id', 'date', 'auteur', 'texte', 'statut', 'partagee_le'],
-    taches: ['id', 'projet_id', 'participant_id', 'titre', 'details', 'echeance', 'statut', 'resultat', 'fichier_id', 'date_fin', 'maj'],
-    biblio: ['id', 'projet_id', 'pmid', 'doi', 'titre', 'auteurs', 'revue', 'annee', 'note', 'inclus', 'mien', 'ajoute_par', 'date'],
+    taches: ['id', 'projet_id', 'participant_id', 'titre', 'details', 'echeance', 'statut', 'resultat', 'fichier_id', 'date_fin', 'maj',
+      'categorie', 'aide', 'dernier_rappel', 'attribuee_par'],
+    biblio: ['id', 'projet_id', 'pmid', 'doi', 'titre', 'auteurs', 'revue', 'annee', 'note', 'inclus', 'mien', 'ajoute_par', 'date', 'impact', 'source'],
     resultats: ['id', 'projet_id', 'type', 'titre', 'legende', 'contenu', 'format', 'fichier_id', 'ordre', 'maj'],
     article: ['id', 'projet_id', 'version', 'ordre', 'section', 'texte', 'date', 'auteur', 'note'],
     commentaires: ['id', 'projet_id', 'version', 'article_id', 'extrait', 'texte', 'auteur', 'auteur_id', 'date', 'statut', 'reponse'],
-    demandes: ['id', 'projet_id', 'type', 'auteur', 'auteur_id', 'texte', 'lien', 'statut', 'reponse', 'date', 'date_reponse'],
+    demandes: ['id', 'projet_id', 'type', 'auteur', 'auteur_id', 'texte', 'lien', 'statut', 'reponse', 'date', 'date_reponse',
+      'tache_id', 'notifie'],
+    amendements: ['id', 'projet_id', 'numero', 'date', 'motif', 'resume', 'lien', 'statut', 'valide_le', 'valide_par'],
+    envois: ['id', 'projet_id', 'type', 'date', 'auteur', 'destinataires', 'lien', 'date_limite', 'message'],
     publications: ['id', 'pmid', 'doi', 'titre', 'auteurs', 'revue', 'annee', 'type_pub', 'rang', 'nb_auteurs', 'categorie', 'points', 'source', 'note'],
-    fichiers: ['id', 'projet_id', 'nom', 'mime', 'drive_id', 'taille', 'auteur', 'date']
+    fichiers: ['id', 'projet_id', 'nom', 'mime', 'drive_id', 'taille', 'auteur', 'date', 'objet_id']
   };
 
   var LISTES = {
     types: ['Étude originale', 'Thèse / mémoire', 'Revue sur commande', 'Case report', 'Chapitre / ouvrage', 'Éditorial', 'Autre'],
     statuts: ['Idée', 'Protocole', 'Démarches éthiques', 'Recueil', 'Lecture', 'Analyse', 'Rédaction',
       'Relecture co-auteurs', 'Soumis', 'En révision', 'Refusé — à resoumettre', 'Accepté', 'Publié', 'En pause'],
-    typesJournal: ['Étape terminée', 'Modification', 'Remarque', 'Proposition', 'Décision'],
-    statutsIdee: ['Idée', 'À partager', 'Partagée', 'Retenue', 'Écartée'],
-    droits: ['lecture', 'relecteur', 'contributeur'],
-    rolesAuteur: ['Premier auteur', 'Co-premier auteur', 'Co-auteur', 'Dernier auteur', 'Auteur correspondant', 'Encadrement'],
-    categoriesDoc: ['Drive de travail', 'Protocole', 'Éthique', 'Données (sans patient)', 'Résultats', 'Article', 'Manuscrit de thèse', 'Abstract', 'Poster', 'Reviews', 'Réponse aux reviewers', 'Autre'],
+    rolesProjet: ['Investigateur principal', 'Investigateur secondaire', 'Collaborateur', 'Co-auteur'],
+    categoriesDoc: ['Drive de travail', 'Protocole', 'Éthique', 'Données (sans patient)', 'Résultats', 'Poster',
+      'Manuscrit', 'Page de titre', 'Figures', 'Tableaux', 'Matériel supplémentaire', 'Lettre à l’éditeur',
+      'Reviews', 'Réponse aux reviewers', 'Manuscrit de thèse', 'Abstract', 'Autre'],
+    categoriesSoumission: ['Manuscrit', 'Page de titre', 'Figures', 'Tableaux', 'Matériel supplémentaire', 'Lettre à l’éditeur', 'Réponse aux reviewers'],
+    statutsDoc: ['Brouillon', 'Prêt'],
     decisions: ['En évaluation', 'Refus sans review', 'Refus après review', 'Révision mineure', 'Révision majeure', 'Révision soumise', 'Accepté', 'Publié', 'Retiré'],
-    statutsCible: ['À tenter', 'Tentée', 'Écartée'],
-    natures: ['Abstract', 'Poster / EPOS', 'Présentation', 'Manuscrit', 'Révision', 'Comité / éthique', 'Inscription', 'Autre'],
+    statutsCible: ['Proposée', 'Choisie', 'Tentée', 'Écartée'],
+    natures: ['Abstract', 'Poster / EPOS', 'Présentation', 'Manuscrit', 'Révision', 'Relecture', 'Comité / éthique', 'Inscription', 'Autre'],
     statutsEcheance: ['À faire', 'Fait', 'Abandonné'],
-    sources: ['Manuel', 'Congrès', 'Mail'],
-    statutsTache: ['À faire', 'Terminée', 'Validée'],
+    sources: ['Manuel', 'Congrès', 'Mail', 'Zita'],
+    statutsTache: ['À faire', 'Aide demandée', 'Terminée', 'Validée'],
+    categoriesTache: ['Recueil / traitement des données', 'Rédaction', 'Autre'],
     typesResultat: ['Figure', 'Tableau', 'Graphe', 'Texte'],
     formatsGraphe: ['barres', 'lignes'],
-    statutsCommentaire: ['En attente', 'Accepté', 'Rejeté', 'Intégré'],
-    typesDemande: ['Question', 'Zita', 'Relecture de thèse', 'Analyse', 'Régénération article', 'Revue de littérature'],
+    typesDemande: ['Question', 'Zita', 'Aide', 'Résumé protocole', 'Revue de littérature', 'Analyse', 'Poster', 'Choix des revues', 'Rédaction article', 'Relecture de thèse'],
     statutsDemande: ['Ouverte', 'En cours', 'Traitée'],
-    categoriesSigaps: ['A', 'B', 'C', 'D', 'E', 'NC']
+    statutsProtocole: ['Brouillon', 'Validé'],
+    categoriesSigaps: ['A', 'B', 'C', 'D', 'E', 'NC'],
+    // Anciennes listes, gardées pour les données déjà saisies.
+    typesJournal: ['Étape terminée', 'Modification', 'Remarque', 'Proposition', 'Décision'],
+    statutsIdee: ['Idée', 'À partager', 'Partagée', 'Retenue', 'Écartée'],
+    statutsCommentaire: ['En attente', 'Accepté', 'Rejeté', 'Intégré']
   };
 
-  // Ce que chacun peut écrire dans les tables génériques.
+  // Tables génériques : qui peut écrire (niveau minimal), préfixe des identifiants, champ obligatoire.
   var SOUS_TABLES = {
-    auteurs: { prefixe: 'au', requis: 'nom' },
-    documents: { prefixe: 'd', requis: 'titre', contributeur: true },
-    soumissions: { prefixe: 's', requis: 'revue' },
-    cibles: { prefixe: 'c', requis: 'revue' },
-    echeances: { prefixe: 'e', requis: 'evenement', global: true },
-    taches: { prefixe: 't', requis: 'titre' },
-    biblio: { prefixe: 'b', requis: 'titre', contributeur: true },
-    resultats: { prefixe: 'r', requis: 'titre' },
-    publications: { prefixe: 'pub', requis: 'titre', global: true, sansProjet: true }
+    documents: { prefixe: 'd', requis: 'titre', niveau: 'collaborateur', proprietaire: true },
+    biblio: { prefixe: 'b', requis: 'titre', niveau: 'collaborateur', proprietaire: true },
+    soumissions: { prefixe: 's', requis: 'revue', niveau: 'investigateur' },
+    cibles: { prefixe: 'c', requis: 'revue', niveau: 'investigateur' },
+    echeances: { prefixe: 'e', requis: 'evenement', niveau: 'investigateur', global: true },
+    taches: { prefixe: 't', requis: 'titre', niveau: 'investigateur' },
+    resultats: { prefixe: 'r', requis: 'titre', niveau: 'investigateur' },
+    amendements: { prefixe: 'am', requis: 'motif', niveau: 'investigateur' },
+    publications: { prefixe: 'pub', requis: 'titre', niveau: 'admin', global: true, sansProjet: true }
   };
-  var NIVEAU = { lecture: 1, relecteur: 2, contributeur: 3, admin: 9 };
+  var NIVEAU = { collaborateur: 3, investigateur: 5, admin: 9 };
+  var SIGNATURE = '\n\nZita\nAssistante de recherche de Marie-Pauline Talabard (PRO-actif)\n' +
+    'Je ne prends aucune décision : pour toute décision, adressez-vous à Marie-Pauline Talabard.';
 
   function nouvelId(prefixe) {
     return prefixe + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   }
   function maintenant() { return new Date().toISOString(); }
+  function aujourdhui() { return maintenant().slice(0, 10); }
   function texte(v, max) {
     v = (v === undefined || v === null) ? '' : String(v).trim();
     return v.slice(0, max || 4000);
@@ -80,70 +103,155 @@ var ProActifCore = (function () {
   }
   function dans(liste, v, defaut) { return liste.indexOf(v) >= 0 ? v : defaut; }
   function nombre(v, defaut) { var n = parseFloat(String(v).replace(',', '.')); return isNaN(n) ? defaut : String(n); }
-
-  function identifier(db, code, hash) {
-    code = texte(code, 200);
-    if (!code) erreur('Code manquant.');
-    var h = hash(code);
-    for (var i = 0; i < db.participants.length; i++) {
-      var p = db.participants[i];
-      if (p.code_hash === h && oui(p.actif)) return p;
-    }
-    erreur('Code inconnu ou désactivé.');
+  function email(v) { v = texte(v, 200).toLowerCase(); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : ''; }
+  function jours(iso, ref) {
+    if (!iso) return null;
+    var a = new Date(String(iso).slice(0, 10) + 'T12:00:00Z'), b = new Date((ref || aujourdhui()) + 'T12:00:00Z');
+    return isNaN(a) ? null : Math.round((a - b) / 864e5);
   }
+  function dateFr(iso) {
+    if (!iso) return '';
+    var m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[3] + '/' + m[2] + '/' + m[1] : iso;
+  }
+  function plusJours(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
+
+  // ---------- Rôles ----------
   function estAdmin(me) { return me.role === 'admin'; }
+  function estInvestigateur(role) { return role === 'Investigateur principal' || role === 'Investigateur secondaire'; }
+  function droitDuRole(role) {
+    return estInvestigateur(role) ? 'investigateur' : role === 'Collaborateur' ? 'collaborateur' : '';
+  }
+  function membresDe(db, pid) { return db.auteurs.filter(function (a) { return a.projet_id === pid; }); }
   function droitSur(db, me, projetId) {
     if (estAdmin(me)) return 'admin';
-    for (var i = 0; i < db.acces.length; i++) {
-      var a = db.acces[i];
-      if (a.participant_id === me.id && a.projet_id === projetId) return a.droit || 'lecture';
-    }
-    return null;
+    var best = '';
+    db.auteurs.forEach(function (a) {
+      if (a.projet_id === projetId && a.participant_id === me.id) {
+        var d = droitDuRole(a.role);
+        if (d && (!best || NIVEAU[d] > NIVEAU[best])) best = d;
+      }
+    });
+    return best || null;
   }
   function exiger(db, me, projetId, niveau) {
     var d = droitSur(db, me, projetId);
     if (!d) erreur('Ce projet ne vous est pas ouvert.');
-    if (NIVEAU[d] < NIVEAU[niveau || 'lecture']) {
-      erreur(niveau === 'admin' ? 'Réservé à la coordinatrice.' : 'Votre accès ne permet pas cette action.');
+    if (NIVEAU[d] < NIVEAU[niveau || 'collaborateur']) {
+      erreur(niveau === 'admin' ? 'Réservé à MPT.' : niveau === 'investigateur' ? 'Réservé aux investigateurs du projet.' : 'Votre accès ne permet pas cette action.');
     }
     return d;
   }
-  function exigerAdmin(me) { if (!estAdmin(me)) erreur('Réservé à la coordinatrice.'); }
+  function exigerAdmin(me) { if (!estAdmin(me)) erreur('Réservé à MPT.'); }
+  function projetOu(db, pid) { var p = trouver(db.projets, pid); if (!p) erreur('Projet introuvable.'); return p; }
   function toucher(db, pid) { var p = trouver(db.projets, pid); if (p) p.maj = maintenant(); }
   function noter(db, pid, auteur, type, t) {
     db.journal.push({ id: nouvelId('j'), projet_id: pid, date: maintenant(), auteur: auteur, type: type, texte: t });
   }
+  function emailParticipant(db, pid, participantId) {
+    var m = db.auteurs.filter(function (a) { return a.projet_id === pid && a.participant_id === participantId && email(a.email); })[0];
+    if (m) return email(m.email);
+    var u = trouver(db.participants, participantId);
+    return u ? email(u.email) : '';
+  }
+  function nomParticipant(db, id) { var u = trouver(db.participants, id); return u ? u.nom : ''; }
+  // Destinataires d'un projet : rôles donnés, avec une adresse.
+  function destinataires(db, pid, filtre) {
+    var vus = {}, l = [];
+    membresDe(db, pid).forEach(function (a) {
+      var e = email(a.email) || (a.participant_id ? emailParticipant(db, pid, a.participant_id) : '');
+      if (e && !vus[e] && filtre(a)) { vus[e] = 1; l.push({ email: e, nom: a.nom }); }
+    });
+    return l;
+  }
+  function ouvrir(db, pid, type, me, t, extra) {
+    var q = { id: nouvelId('q'), projet_id: pid, type: type, auteur: me.nom, auteur_id: me.id, texte: t, lien: '',
+      statut: 'Ouverte', reponse: '', date: maintenant(), date_reponse: '', tache_id: '', notifie: '' };
+    for (var k in (extra || {})) q[k] = extra[k];
+    db.demandes.push(q);
+    return q;
+  }
+  function demandeOuverte(db, pid, type) {
+    return db.demandes.some(function (q) { return q.projet_id === pid && q.type === type && q.statut !== 'Traitée'; });
+  }
 
+  // ---------- Mise à niveau des anciennes données (v3 → v4), sans perte ----------
+  function migrer(db) {
+    var ch = {};
+    db.auteurs.forEach(function (a) {
+      if (LISTES.rolesProjet.indexOf(a.role) < 0) {
+        var acc = a.participant_id && db.acces.some(function (x) { return x.participant_id === a.participant_id && x.projet_id === a.projet_id; });
+        a.role = acc ? 'Collaborateur' : 'Co-auteur'; ch.auteurs = 1;
+      }
+      if (a.auteur !== 'oui' && a.auteur !== 'non') { a.auteur = 'oui'; ch.auteurs = 1; }
+    });
+    // Anciens accès sans ligne dans l'équipe : on les ajoute comme collaborateurs.
+    db.acces.forEach(function (x) {
+      var deja = db.auteurs.some(function (a) { return a.projet_id === x.projet_id && a.participant_id === x.participant_id; });
+      var u = trouver(db.participants, x.participant_id);
+      if (!deja && u && trouver(db.projets, x.projet_id)) {
+        db.auteurs.push({ id: nouvelId('au'), projet_id: x.projet_id, ordre: '99', nom: u.nom, affiliation: '', role: 'Collaborateur',
+          participant_id: u.id, email: u.email || '', auteur: 'non', contact_id: '' });
+        ch.auteurs = 1;
+      }
+    });
+    db.taches.forEach(function (t) {
+      if (LISTES.statutsTache.indexOf(t.statut) < 0) { t.statut = 'À faire'; ch.taches = 1; }
+      if (!t.categorie) { t.categorie = 'Autre'; ch.taches = 1; }
+    });
+    db.cibles.forEach(function (c) {
+      if (LISTES.statutsCible.indexOf(c.statut) < 0) { c.statut = c.statut === 'À tenter' ? 'Proposée' : 'Écartée'; ch.cibles = 1; }
+    });
+    db.projets.forEach(function (p) { if (!p.protocole_statut) { p.protocole_statut = 'Brouillon'; ch.projets = 1; } });
+    return Object.keys(ch);
+  }
+
+  // ---------- Ce que chacun reçoit ----------
   function etat(db, me) {
     var ids = {};
     db.projets.forEach(function (p) { var d = droitSur(db, me, p.id); if (d) ids[p.id] = d; });
     var filtre = function (t) { return db[t].filter(function (r) { return ids[r.projet_id]; }); };
     var admin = estAdmin(me);
     var res = {
-      me: { id: me.id, nom: me.nom, role: me.role },
+      me: { id: me.id, nom: admin ? 'MPT' : me.nom, role: me.role },
       projets: db.projets.filter(function (p) { return ids[p.id]; }).map(function (p) {
         var c = {}; for (var k in p) c[k] = p[k]; c.droit = ids[p.id]; return c;
       }),
       listes: LISTES
     };
-    ['auteurs', 'documents', 'soumissions', 'cibles', 'journal', 'idees', 'taches', 'biblio',
-      'resultats', 'article', 'commentaires', 'fichiers'].forEach(function (t) { res[t] = filtre(t); });
+    ['documents', 'soumissions', 'cibles', 'journal', 'taches', 'biblio', 'resultats', 'fichiers', 'amendements', 'envois', 'commentaires']
+      .forEach(function (t) { res[t] = filtre(t); });
+    // Équipe : les adresses ne sont visibles que de MPT et des investigateurs.
+    res.auteurs = filtre('auteurs').map(function (a) {
+      var c = {}; for (var k in a) c[k] = a[k];
+      if (!admin && ids[a.projet_id] !== 'investigateur') c.email = '';
+      return c;
+    });
     res.echeances = db.echeances.filter(function (r) { return ids[r.projet_id] || (!r.projet_id && (admin || r.source === 'Congrès')); });
-    // Demandes : la coordinatrice voit tout ; un participant voit les siennes.
-    res.demandes = db.demandes.filter(function (r) { return admin ? true : (r.auteur_id === me.id && ids[r.projet_id]); });
+    // Demandes : MPT voit tout ; un investigateur, celles de ses projets ; un collaborateur, les siennes
+    // et le suivi du travail de Zita (pas les questions des autres).
+    var privees = ['Question', 'Zita', 'Aide', 'Relecture de thèse'];
+    res.demandes = db.demandes.filter(function (r) {
+      if (admin) return true;
+      if (!ids[r.projet_id]) return false;
+      return r.auteur_id === me.id || ids[r.projet_id] === 'investigateur' || privees.indexOf(r.type) < 0;
+    });
+    res.acces = res.auteurs.filter(function (a) { return a.participant_id && droitDuRole(a.role); })
+      .map(function (a) { return { participant_id: a.participant_id, projet_id: a.projet_id, droit: droitDuRole(a.role) }; });
     if (admin) {
       res.participants = db.participants.map(function (p) {
-        return { id: p.id, nom: p.nom, email: p.email, role: p.role, actif: oui(p.actif) };
+        return { id: p.id, nom: p.role === 'admin' ? 'MPT' : p.nom, email: p.email, role: p.role, actif: oui(p.actif) };
       });
-      res.acces = db.acces.slice();
+      res.contacts = db.contacts.slice();
       res.publications = db.publications.slice();
     } else {
-      var noms = {}; db.participants.forEach(function (p) { noms[p.id] = p.nom; });
-      res.acces = db.acces.filter(function (a) { return ids[a.projet_id]; });
+      var noms = {}; db.participants.forEach(function (p) { noms[p.id] = p.role === 'admin' ? 'MPT' : p.nom; });
       var vus = {};
-      res.acces.forEach(function (a) { vus[a.participant_id] = 1; });
+      res.auteurs.forEach(function (a) { if (a.participant_id) vus[a.participant_id] = 1; });
       db.taches.forEach(function (t) { if (ids[t.projet_id] && t.participant_id) vus[t.participant_id] = 1; });
+      db.participants.forEach(function (p) { if (p.role === 'admin') vus[p.id] = 1; });
       res.participants = Object.keys(vus).map(function (id) { return { id: id, nom: noms[id] || '?' }; });
+      res.contacts = [];
       res.publications = [];
     }
     return res;
@@ -174,27 +282,27 @@ var ProActifCore = (function () {
   function nettoyer(table, d) {
     var L = LISTES;
     switch (table) {
-      case 'auteurs': return { ordre: nombre(d.ordre, '99'), nom: texte(d.nom, 160), affiliation: texte(d.affiliation, 400),
-        role: dans(L.rolesAuteur, d.role, 'Co-auteur'), participant_id: texte(d.participant_id, 60), email: texte(d.email, 200) };
       case 'documents': return { categorie: dans(L.categoriesDoc, d.categorie, 'Autre'), titre: texte(d.titre, 200),
-        lien: texte(d.lien, 1000), version: texte(d.version, 40), date: texte(d.date, 10), fichier_id: texte(d.fichier_id, 60) };
+        lien: texte(d.lien, 1000), version: texte(d.version, 40), date: texte(d.date, 10), fichier_id: texte(d.fichier_id, 60),
+        statut: dans(L.statutsDoc, d.statut, 'Brouillon') };
       case 'soumissions': return { revue: texte(d.revue, 200), impact: texte(d.impact, 20), reference: texte(d.reference, 80),
         date_soumission: texte(d.date_soumission, 10), decision: dans(L.decisions, d.decision, 'En évaluation'),
-        date_decision: texte(d.date_decision, 10), notes: texte(d.notes, 3000) };
+        date_decision: texte(d.date_decision, 10), notes: texte(d.notes, 3000), date_limite: texte(d.date_limite, 10) };
       case 'cibles': return { rang: nombre(d.rang, '9'), revue: texte(d.revue, 200), impact: texte(d.impact, 20),
-        scope: texte(d.scope, 600), notes: texte(d.notes, 1000), statut: dans(L.statutsCible, d.statut, 'À tenter') };
+        scope: texte(d.scope, 600), notes: texte(d.notes, 1000), statut: dans(L.statutsCible, d.statut, 'Proposée'),
+        quartile: texte(d.quartile, 20), source: texte(d.source, 20) || 'Manuel', justification: texte(d.justification, 2000) };
       case 'echeances': return { evenement: texte(d.evenement, 200), nature: dans(L.natures, d.nature, 'Autre'),
         date: texte(d.date, 10), statut: dans(L.statutsEcheance, d.statut, 'À faire'), notes: texte(d.notes, 1000),
         source: dans(L.sources, d.source, 'Manuel'), lien: texte(d.lien, 1000) };
       case 'taches': return { participant_id: texte(d.participant_id, 60), titre: texte(d.titre, 200), details: texte(d.details, 3000),
-        echeance: texte(d.echeance, 10), statut: dans(L.statutsTache, d.statut, 'À faire'), resultat: texte(d.resultat, 3000),
-        fichier_id: texte(d.fichier_id, 60) };
+        echeance: texte(d.echeance, 10), categorie: dans(L.categoriesTache, d.categorie, 'Autre') };
       case 'biblio': return { pmid: texte(d.pmid, 20), doi: texte(d.doi, 200), titre: texte(d.titre, 500), auteurs: texte(d.auteurs, 1500),
         revue: texte(d.revue, 200), annee: texte(d.annee, 4), note: texte(d.note, 2000), inclus: oui(d.inclus) ? 'oui' : 'non',
-        mien: oui(d.mien) ? 'oui' : 'non' };
+        mien: oui(d.mien) ? 'oui' : 'non', impact: texte(d.impact, 20), source: texte(d.source, 20) || 'Manuel' };
       case 'resultats': return { type: dans(L.typesResultat, d.type, 'Texte'), titre: texte(d.titre, 200), legende: texte(d.legende, 2000),
         contenu: texte(d.contenu, 45000), format: dans(L.formatsGraphe, d.format, 'barres'), fichier_id: texte(d.fichier_id, 60),
         ordre: nombre(d.ordre, '99') };
+      case 'amendements': return { motif: texte(d.motif, 500), resume: texte(d.resume, 20000), lien: texte(d.lien, 1000) };
       case 'publications': var c = dans(L.categoriesSigaps, d.categorie, '');
         return { pmid: texte(d.pmid, 20), doi: texte(d.doi, 200), titre: texte(d.titre, 500), auteurs: texte(d.auteurs, 3000),
           revue: texte(d.revue, 200), annee: texte(d.annee, 4), type_pub: texte(d.type_pub, 60), rang: texte(d.rang, 4),
@@ -204,29 +312,35 @@ var ProActifCore = (function () {
     erreur('Table inconnue.');
   }
 
-  // Peut-on écrire (créer / modifier / supprimer) cette ligne ?
-  function verifierEcriture(db, me, table, ligne, existante) {
+  function verifierEcriture(db, me, table, pid, existante) {
     var cfg = SOUS_TABLES[table];
     if (!cfg) erreur('Table inconnue.');
-    if (estAdmin(me)) return;
-    if (!cfg.contributeur) erreur('Réservé à la coordinatrice.');
-    exiger(db, me, ligne.projet_id, 'contributeur');
-    if (existante && existante.ajoute_par !== me.id) erreur('Vous ne pouvez modifier que ce que vous avez ajouté.');
+    if (estAdmin(me)) return 'admin';
+    if (cfg.niveau === 'admin' || !pid) erreur('Réservé à MPT.');
+    var d = exiger(db, me, pid, cfg.niveau);
+    if (existante && cfg.proprietaire && d !== 'investigateur' && existante.ajoute_par !== me.id) {
+      erreur('Vous ne pouvez modifier que ce que vous avez ajouté.');
+    }
+    return d;
   }
 
-  function sectionsDepuis(liste) {
-    return (liste || []).map(function (s) { return { section: texte(s.section, 120), texte: texte(s.texte, 45000) }; })
-      .filter(function (s) { return s.section || s.texte; }).slice(0, 40);
-  }
-  function derniereVersion(db, pid) {
-    var v = 0;
-    db.article.forEach(function (a) { if (a.projet_id === pid) v = Math.max(v, parseInt(a.version, 10) || 0); });
-    return v;
+  function mailTache(ctx, db, t, p, nouveau) {
+    var a = emailParticipant(db, t.projet_id, t.participant_id);
+    if (!a) return;
+    ctx.mails.push({ a: a, sujet: '[PRO-actif] ' + (nouveau ? 'Nouvelle tâche' : 'Tâche modifiée') + ' : ' + t.titre,
+      corps: 'Bonjour ' + nomParticipant(db, t.participant_id) + ',\n\n' +
+        (nouveau ? 'Une tâche vous a été attribuée' : 'Une de vos tâches a été modifiée') + ' sur le projet « ' + p.titre + ' ».\n\n' +
+        'Tâche : ' + t.titre + '\n' + (t.echeance ? 'Pour le : ' + dateFr(t.echeance) + '\n' : '') +
+        (t.details ? '\n' + t.details + '\n' : '') +
+        '\nVous la retrouvez dans l’onglet Tâches du projet : ' + ctx.url + '\n' +
+        'Quand elle est faite, marquez-la comme terminée et joignez vos fichiers. Si vous bloquez, utilisez « Demander de l’aide ». ' +
+        'Vous pouvez aussi répondre à ce mail : je réponds aux questions sur la tâche quand je connais la réponse.' + SIGNATURE });
   }
 
   var ACTIONS = {
     etat: function () { return { changes: [] }; },
 
+    // ---------- Projet ----------
     enregistrerProjet: function (db, me, d) {
       exigerAdmin(me);
       var p = d.id ? trouver(db.projets, d.id) : null;
@@ -234,8 +348,8 @@ var ProActifCore = (function () {
       var titre = texte(d.titre, 200);
       if (!titre) erreur('Le projet doit avoir un titre.');
       var nouveau = !p;
-      if (!p) { p = { id: nouvelId('p'), epingle: 'non', ordre: '0', synthese: '' }; db.projets.push(p); }
-      var avant = { statut: p.statut, etape: p.etape };
+      if (!p) { p = { id: nouvelId('p'), epingle: 'non', ordre: '0', synthese: '', protocole_statut: 'Brouillon' }; db.projets.push(p); }
+      var avant = p.statut;
       p.titre = titre;
       p.titre_long = texte(d.titre_long, 500);
       p.type = dans(LISTES.types, d.type, 'Étude originale');
@@ -247,20 +361,10 @@ var ProActifCore = (function () {
       p.aveugle = oui(d.aveugle) ? 'oui' : 'non';
       p.liens = texte(d.liens, 3000);
       p.maj = maintenant();
-      var resume = nouveau ? 'Projet créé.' : '';
-      if (!nouveau && avant.statut !== p.statut) resume = 'Statut : ' + (avant.statut || '—') + ' → ' + p.statut + '.';
-      if (!nouveau && avant.etape !== p.etape && p.etape) resume += (resume ? ' ' : '') + 'Étape : ' + p.etape;
-      if (resume) noter(db, p.id, me.nom, 'Modification', resume);
-      return { changes: resume ? ['projets', 'journal'] : ['projets'], id: p.id };
+      if (nouveau) noter(db, p.id, me.nom, 'Modification', 'Projet créé.');
+      else if (avant !== p.statut) noter(db, p.id, me.nom, 'Modification', 'Statut : ' + (avant || '—') + ' → ' + p.statut + '.');
+      return { changes: ['projets', 'journal'], id: p.id };
     },
-
-    synthese: function (db, me, d) {
-      exigerAdmin(me);
-      var p = trouver(db.projets, d.projet_id); if (!p) erreur('Projet introuvable.');
-      p.synthese = texte(d.synthese, 45000); p.maj = maintenant();
-      return { changes: ['projets'] };
-    },
-
     ordonner: function (db, me, d) {
       exigerAdmin(me);
       (d.ids || []).forEach(function (id, i) { var p = trouver(db.projets, id); if (p) p.ordre = String(i + 1); });
@@ -268,9 +372,52 @@ var ProActifCore = (function () {
     },
     epingler: function (db, me, d) {
       exigerAdmin(me);
-      var p = trouver(db.projets, d.id); if (!p) erreur('Projet introuvable.');
+      var p = projetOu(db, d.id);
       p.epingle = oui(d.epingle) ? 'oui' : 'non';
       return { changes: ['projets'] };
+    },
+    synthese: function (db, me, d) {
+      exiger(db, me, d.projet_id, 'investigateur');
+      var p = projetOu(db, d.projet_id);
+      p.synthese = texte(d.synthese, 45000); p.maj = maintenant();
+      return { changes: ['projets'] };
+    },
+
+    // ---------- Équipe, auteurs, carnet d'adresses ----------
+    enregistrerMembre: function (db, me, d) {
+      exigerAdmin(me);
+      var p = projetOu(db, d.projet_id);
+      var nom = texte(d.nom, 160); if (!nom) erreur('Il faut un nom.');
+      var m = d.id ? trouver(db.auteurs, d.id) : null;
+      if (d.id && (!m || m.projet_id !== p.id)) erreur('Membre introuvable.');
+      var mail = email(d.email);
+      if (texte(d.email) && !mail) erreur('Adresse mail invalide.');
+      // Carnet d'adresses : on retrouve la personne par son mail, sinon par son nom.
+      var c = (d.contact_id && trouver(db.contacts, d.contact_id)) ||
+        (mail && db.contacts.filter(function (x) { return email(x.email) === mail; })[0]) ||
+        db.contacts.filter(function (x) { return x.nom.toLowerCase() === nom.toLowerCase(); })[0];
+      if (!c) { c = { id: nouvelId('ct'), participant_id: '' }; db.contacts.push(c); }
+      c.nom = nom; c.email = mail || c.email || ''; c.affiliation = texte(d.affiliation, 400) || c.affiliation || ''; c.maj = maintenant();
+      var nouveau = !m;
+      if (!m) {
+        m = { id: nouvelId('au'), projet_id: p.id, ordre: String(membresDe(db, p.id).length + 1) };
+        db.auteurs.push(m);
+      }
+      m.nom = nom; m.email = mail || c.email || ''; m.affiliation = texte(d.affiliation, 400) || c.affiliation || '';
+      m.role = dans(LISTES.rolesProjet, d.role, 'Co-auteur');
+      m.auteur = d.auteur === 'non' ? 'non' : 'oui';
+      m.contact_id = c.id;
+      // Déjà venu sur un autre projet avec un compte : il retrouve son accès (même code).
+      if (!m.participant_id && c.participant_id && droitDuRole(m.role)) m.participant_id = c.participant_id;
+      if (m.participant_id && !c.participant_id) c.participant_id = m.participant_id;
+      toucher(db, p.id);
+      if (nouveau) noter(db, p.id, me.nom, 'Modification', 'Équipe : ' + nom + ' ajouté(e) (' + m.role + ').');
+      return { changes: ['auteurs', 'contacts', 'projets', 'journal'], id: m.id };
+    },
+    supprimerMembre: function (db, me, d) {
+      exigerAdmin(me);
+      db.auteurs = db.auteurs.filter(function (a) { return a.id !== d.id; });
+      return { changes: ['auteurs'] };
     },
     ordonnerAuteurs: function (db, me, d) {
       exigerAdmin(me);
@@ -281,7 +428,41 @@ var ProActifCore = (function () {
       toucher(db, d.projet_id);
       return { changes: ['auteurs', 'projets'] };
     },
+    donnerAcces: function (db, me, d) {
+      exigerAdmin(me);
+      var m = trouver(db.auteurs, d.id); if (!m) erreur('Membre introuvable.');
+      if (!droitDuRole(m.role)) erreur('Un co-auteur n’a pas accès à la plateforme : il reçoit les relectures par mail.');
+      var code = null, u = m.participant_id ? trouver(db.participants, m.participant_id) : null;
+      if (!u) {
+        u = { id: nouvelId('u'), nom: m.nom, email: m.email, role: 'participant', actif: 'oui' };
+        db.participants.push(u);
+        code = genererCode(); u.code_hash = this._hash(code);
+      } else if (oui(d.nouveauCode)) {
+        code = genererCode(); u.code_hash = this._hash(code); u.actif = 'oui';
+      }
+      m.participant_id = u.id;
+      var c = m.contact_id && trouver(db.contacts, m.contact_id);
+      if (c) c.participant_id = u.id;
+      return { changes: ['participants', 'auteurs', 'contacts'], code: code, id: u.id };
+    },
+    enregistrerParticipant: function (db, me, d) {
+      exigerAdmin(me);
+      var u = trouver(db.participants, d.id); if (!u) erreur('Compte introuvable.');
+      var code = null;
+      u.nom = texte(d.nom, 120) || u.nom;
+      u.email = email(d.email) || '';
+      if (u.id !== me.id) u.actif = oui(d.actif) ? 'oui' : 'non';
+      if (oui(d.nouveauCode) && u.id !== me.id) { code = genererCode(); u.code_hash = this._hash(code); }
+      return { changes: ['participants'], code: code };
+    },
+    enregistrerContact: function (db, me, d) {
+      exigerAdmin(me);
+      var c = trouver(db.contacts, d.id); if (!c) erreur('Contact introuvable.');
+      c.nom = texte(d.nom, 160) || c.nom; c.email = email(d.email); c.affiliation = texte(d.affiliation, 400); c.maj = maintenant();
+      return { changes: ['contacts'] };
+    },
 
+    // ---------- Tables génériques ----------
     enregistrer: function (db, me, d) {
       var table = d.table, cfg = SOUS_TABLES[table];
       if (!cfg) erreur('Table inconnue.');
@@ -289,10 +470,10 @@ var ProActifCore = (function () {
       var r = l.id ? trouver(db[table], l.id) : null;
       if (l.id && !r) erreur('Ligne introuvable.');
       var pid = cfg.sansProjet ? '' : texte(r ? r.projet_id : l.projet_id, 60);
-      if (pid && !trouver(db.projets, pid)) erreur('Projet introuvable.');
+      if (pid) projetOu(db, pid);
       if (!pid && !cfg.global) erreur('Projet manquant.');
-      if (cfg.global && !estAdmin(me) && !pid) erreur('Réservé à la coordinatrice.');
-      verifierEcriture(db, me, table, { projet_id: pid }, r);
+      verifierEcriture(db, me, table, pid, r);
+      var p = pid ? trouver(db.projets, pid) : null;
       var propre = nettoyer(table, l);
       if (!propre[cfg.requis]) erreur('Champ obligatoire manquant.');
       if (table === 'documents' && !propre.lien && !propre.fichier_id) erreur('Il faut un lien ou un fichier.');
@@ -300,152 +481,316 @@ var ProActifCore = (function () {
         var f = trouver(db.fichiers, propre.fichier_id);
         if (!f || f.projet_id !== pid) erreur('Fichier introuvable pour ce projet.');
       }
-      var nouveau = !r;
+      if (table === 'taches') {
+        if (!propre.participant_id) erreur('Choisissez la personne qui fera la tâche.');
+        var membre = propre.participant_id === me.id || db.auteurs.some(function (a) { return a.projet_id === pid && a.participant_id === propre.participant_id && droitDuRole(a.role); }) ||
+          (trouver(db.participants, propre.participant_id) || {}).role === 'admin';
+        if (!membre) erreur('Cette personne n’a pas accès au projet.');
+      }
+      if (table === 'amendements' && (!p || p.protocole_statut !== 'Validé')) erreur('Un amendement ne se fait qu’après la validation du protocole.');
+      if (table === 'amendements' && r && r.statut === 'Validé') erreur('Cet amendement est validé : il ne peut plus être modifié.');
+      var nouveau = !r, ancien = r ? { decision: r.decision, participant_id: r.participant_id, titre: r.titre, echeance: r.echeance, details: r.details } : {};
       if (!r) {
         r = { id: nouvelId(cfg.prefixe) };
         if (!cfg.sansProjet) r.projet_id = pid;
-        if (table === 'documents' || table === 'biblio') { r.ajoute_par = me.id; }
+        if (table === 'documents' || table === 'biblio') r.ajoute_par = me.id;
         if (table === 'biblio') r.date = maintenant();
+        if (table === 'taches') { r.statut = 'À faire'; r.attribuee_par = me.id; r.resultat = ''; r.fichier_id = ''; r.aide = ''; r.dernier_rappel = ''; }
+        if (table === 'amendements') {
+          r.numero = String(db.amendements.filter(function (x) { return x.projet_id === pid; }).length + 1);
+          r.date = aujourdhui(); r.statut = 'Brouillon';
+        }
         db[table].push(r);
       }
-      var ancien = { decision: r.decision, statut: r.statut };
-      if (table === 'biblio' && !estAdmin(me)) { propre.inclus = r.inclus || 'non'; }
+      if (table === 'biblio' && !estAdmin(me) && droitSur(db, me, pid) !== 'investigateur') propre.inclus = r.inclus || 'oui';
       for (var k in propre) r[k] = propre[k];
       if (table === 'echeances') r.projet_id = pid;
-      if (table === 'taches') r.maj = maintenant();
-      if (table === 'resultats') r.maj = maintenant();
+      if (table === 'taches' || table === 'resultats') r.maj = maintenant();
       var changes = [table];
       if (pid) { toucher(db, pid); changes.push('projets'); }
-      if (table === 'soumissions' && (nouveau || ancien.decision !== r.decision)) {
-        noter(db, pid, me.nom, 'Étape terminée', (nouveau ? 'Soumission : ' : 'Décision : ') + r.revue + ' — ' + r.decision + '.');
-        changes.push('journal');
+
+      if (table === 'taches') {
+        var reattribuee = !nouveau && ancien.participant_id !== r.participant_id;
+        var modifiee = !nouveau && (ancien.titre !== r.titre || ancien.echeance !== r.echeance || ancien.details !== r.details);
+        if (nouveau || reattribuee || modifiee) mailTache(this, db, r, p, nouveau || reattribuee);
+        if (nouveau) { noter(db, pid, me.nom, 'Modification', 'Tâche attribuée à ' + nomParticipant(db, r.participant_id) + ' : ' + r.titre + '.'); changes.push('journal'); }
       }
-      if (table === 'taches' && nouveau) {
-        noter(db, pid, me.nom, 'Modification', 'Tâche attribuée : ' + r.titre + '.'); changes.push('journal');
+      if (table === 'soumissions') {
+        if (nouveau || ancien.decision !== r.decision) {
+          noter(db, pid, me.nom, 'Étape terminée', (nouveau ? 'Soumission : ' : 'Décision : ') + r.revue + ' — ' + r.decision + '.');
+          changes.push('journal');
+          if (nouveau && r.decision === 'En évaluation') p.statut = 'Soumis';
+          if (/^Révision (mineure|majeure)$/.test(r.decision)) p.statut = 'En révision';
+          if (r.decision === 'Accepté') p.statut = 'Accepté';
+          if (r.decision === 'Publié') p.statut = 'Publié';
+          if (/^Refus/.test(r.decision)) p.statut = 'Refusé — à resoumettre';
+        }
+        // Révision : Zita ajoute l'échéance (date donnée, sinon 30 j pour une mineure, 60 j pour une majeure).
+        if (/^Révision (mineure|majeure)$/.test(r.decision)) {
+          if (!r.date_limite) r.date_limite = plusJours(r.decision === 'Révision mineure' ? 30 : 60);
+          var nomEch = 'Rendre la révision : ' + r.revue;
+          var ech = db.echeances.filter(function (e) { return e.projet_id === pid && e.evenement === nomEch && e.statut === 'À faire'; })[0];
+          if (!ech) {
+            ech = { id: nouvelId('e'), projet_id: pid, evenement: nomEch, nature: 'Révision', statut: 'À faire', source: 'Zita', lien: '', dernier_rappel: '',
+              notes: 'Ajoutée automatiquement à la décision ' + r.decision.toLowerCase() + '.' };
+            db.echeances.push(ech);
+          }
+          ech.date = r.date_limite;
+          changes.push('echeances');
+        }
+        if (r.decision === 'Révision soumise') {
+          db.echeances.forEach(function (e) { if (e.projet_id === pid && e.nature === 'Révision' && e.statut === 'À faire') e.statut = 'Fait'; });
+          changes.push('echeances');
+        }
       }
-      if (table === 'documents' && nouveau && !estAdmin(me)) {
-        noter(db, pid, me.nom, 'Remarque', 'Document ajouté : ' + r.titre + '.'); changes.push('journal');
-      }
+      if (table === 'documents' && nouveau && !estAdmin(me)) { noter(db, pid, me.nom, 'Remarque', 'Document ajouté : ' + r.titre + '.'); changes.push('journal'); }
       return { changes: changes, id: r.id };
     },
 
     supprimer: function (db, me, d) {
-      var table = d.table;
-      var cfg = SOUS_TABLES[table];
-      if (!cfg && ['journal', 'idees', 'commentaires', 'demandes', 'article'].indexOf(table) < 0) erreur('Table inconnue.');
+      var table = d.table, cfg = SOUS_TABLES[table];
+      if (!cfg && ['journal', 'demandes'].indexOf(table) < 0) erreur('Table inconnue.');
       var r = trouver(db[table], d.id);
       if (!r) return { changes: [] };
-      if (cfg) verifierEcriture(db, me, table, { projet_id: r.projet_id }, r);
+      if (cfg) verifierEcriture(db, me, table, r.projet_id || '', r);
       else exigerAdmin(me);
+      if (table === 'amendements' && r.statut === 'Validé') erreur('Un amendement validé ne peut pas être supprimé.');
       db[table] = db[table].filter(function (x) { return x.id !== d.id; });
       return { changes: [table] };
     },
 
+    // ---------- Tâches ----------
     tacheFaite: function (db, me, d) {
       var t = trouver(db.taches, d.id); if (!t) erreur('Tâche introuvable.');
-      var droit = exiger(db, me, t.projet_id, 'lecture');
-      if (droit !== 'admin' && t.participant_id !== me.id) erreur("Cette tâche n'est pas la vôtre.");
-      var fid = texte(d.fichier_id, 60);
-      if (fid) { var f = trouver(db.fichiers, fid); if (!f || f.projet_id !== t.projet_id) erreur('Fichier introuvable.'); t.fichier_id = fid; }
-      t.resultat = texte(d.resultat, 3000) || t.resultat;
-      t.statut = droit === 'admin' && d.valider ? 'Validée' : 'Terminée';
-      t.date_fin = maintenant(); t.maj = t.date_fin;
-      noter(db, t.projet_id, me.nom, 'Étape terminée', 'Tâche ' + (t.statut === 'Validée' ? 'validée' : 'terminée') + ' : ' + t.titre + '.');
+      var droit = exiger(db, me, t.projet_id, 'collaborateur');
+      var porteur = droit === 'admin' || droit === 'investigateur';
+      if (!porteur && t.participant_id !== me.id) erreur("Cette tâche n'est pas la vôtre.");
+      joindre(db, t, d.fichiers);
+      if (texte(d.resultat)) t.resultat = texte(d.resultat, 3000);
+      t.statut = 'Terminée'; t.date_fin = maintenant(); t.maj = t.date_fin;
+      noter(db, t.projet_id, me.nom, 'Étape terminée', 'Tâche terminée : ' + t.titre + '.');
       toucher(db, t.projet_id);
-      return { changes: ['taches', 'journal', 'projets'] };
+      // Les investigateurs sont prévenus pour valider.
+      var p = trouver(db.projets, t.projet_id), ctx = this;
+      if (t.participant_id === me.id) {
+        destinataires(db, t.projet_id, function (a) { return estInvestigateur(a.role) && a.participant_id !== me.id; }).forEach(function (x) {
+          ctx.mails.push({ a: x.email, sujet: '[PRO-actif] Tâche terminée : ' + t.titre,
+            corps: 'Bonjour ' + x.nom + ',\n\n' + me.nom + ' a terminé la tâche « ' + t.titre + ' » du projet « ' + p.titre + ' ».' +
+              (t.resultat ? '\n\nSon message : ' + t.resultat : '') + '\n\nVous pouvez la valider dans l’onglet Tâches : ' + ctx.url + SIGNATURE });
+        });
+      }
+      return { changes: ['taches', 'journal', 'projets', 'fichiers'] };
     },
-
-    nouvelleVersionArticle: function (db, me, d) {
-      exigerAdmin(me);
-      if (!trouver(db.projets, d.projet_id)) erreur('Projet introuvable.');
-      var secs = sectionsDepuis(d.sections);
-      if (!secs.length) erreur("L'article est vide.");
-      var v = derniereVersion(db, d.projet_id) + 1, date = maintenant();
-      secs.forEach(function (s, i) {
-        db.article.push({ id: nouvelId('a'), projet_id: d.projet_id, version: String(v), ordre: String(i + 1),
-          section: s.section, texte: s.texte, date: date, auteur: me.nom, note: i === 0 ? texte(d.note, 300) : '' });
+    tacheValider: function (db, me, d) {
+      var t = trouver(db.taches, d.id); if (!t) erreur('Tâche introuvable.');
+      exiger(db, me, t.projet_id, 'investigateur');
+      t.statut = d.rouvrir ? 'À faire' : 'Validée'; t.maj = maintenant();
+      noter(db, t.projet_id, me.nom, 'Étape terminée', 'Tâche ' + (d.rouvrir ? 'rouverte' : 'validée') + ' : ' + t.titre + '.');
+      return { changes: ['taches', 'journal'] };
+    },
+    tacheAide: function (db, me, d) {
+      var t = trouver(db.taches, d.id); if (!t) erreur('Tâche introuvable.');
+      var droit = exiger(db, me, t.projet_id, 'collaborateur');
+      if (droit === 'collaborateur' && t.participant_id !== me.id) erreur("Cette tâche n'est pas la vôtre.");
+      var msg = texte(d.texte, 3000); if (!msg) erreur('Expliquez ce qui bloque.');
+      var vers = d.vers === 'Zita' ? 'Zita' : 'Aide';
+      t.statut = 'Aide demandée'; t.aide = msg; t.maj = maintenant();
+      joindre(db, t, d.fichiers);
+      ouvrir(db, t.projet_id, vers, me, 'Aide sur la tâche « ' + t.titre + ' » : ' + msg, { tache_id: t.id });
+      var p = trouver(db.projets, t.projet_id), ctx = this;
+      destinataires(db, t.projet_id, function (a) { return estInvestigateur(a.role) && a.participant_id !== me.id; }).forEach(function (x) {
+        ctx.mails.push({ a: x.email, sujet: '[PRO-actif] Demande d’aide : ' + t.titre,
+          corps: 'Bonjour ' + x.nom + ',\n\n' + me.nom + ' demande de l’aide sur la tâche « ' + t.titre + ' » (projet « ' + p.titre + ' ») :\n\n' + msg +
+            '\n\n' + (vers === 'Zita' ? 'La question m’est posée ; je réponds si je connais la réponse.' : 'Répondez dans l’onglet Échanges : ') + ' ' + ctx.url + SIGNATURE });
       });
-      noter(db, d.projet_id, me.nom, 'Modification', 'Article : version ' + v + (d.note ? ' (' + texte(d.note, 120) + ')' : '') + '.');
-      toucher(db, d.projet_id);
-      return { changes: ['article', 'journal', 'projets'], id: String(v) };
+      return { changes: ['taches', 'demandes', 'fichiers'] };
+    },
+    tacheJoindre: function (db, me, d) {
+      var t = trouver(db.taches, d.id); if (!t) erreur('Tâche introuvable.');
+      var droit = exiger(db, me, t.projet_id, 'collaborateur');
+      if (droit === 'collaborateur' && t.participant_id !== me.id) erreur("Cette tâche n'est pas la vôtre.");
+      joindre(db, t, d.fichiers); t.maj = maintenant();
+      return { changes: ['taches', 'fichiers'] };
     },
 
-    commenter: function (db, me, d) {
-      exiger(db, me, d.projet_id, 'relecteur');
-      var t = texte(d.texte, 3000); if (!t) erreur('Le commentaire est vide.');
-      var a = d.article_id ? trouver(db.article, d.article_id) : null;
-      if (d.article_id && (!a || a.projet_id !== d.projet_id)) erreur('Section introuvable.');
-      db.commentaires.push({ id: nouvelId('k'), projet_id: d.projet_id, version: a ? a.version : texte(d.version, 6),
-        article_id: a ? a.id : '', extrait: texte(d.extrait, 600), texte: t, auteur: me.nom, auteur_id: me.id,
-        date: maintenant(), statut: estAdmin(me) ? 'Accepté' : 'En attente', reponse: '' });
-      return { changes: ['commentaires'] };
+    // ---------- Protocole ----------
+    enregistrerProtocole: function (db, me, d) {
+      exiger(db, me, d.projet_id, 'investigateur');
+      var p = projetOu(db, d.projet_id);
+      if (p.protocole_statut === 'Validé') erreur('Le protocole est validé : passez par un amendement.');
+      p.protocole_resume = texte(d.resume, 30000);
+      p.protocole_lien = texte(d.lien, 1000);
+      p.maj = maintenant();
+      return { changes: ['projets'] };
     },
-    statutCommentaire: function (db, me, d) {
-      exigerAdmin(me);
-      var k = trouver(db.commentaires, d.id); if (!k) erreur('Commentaire introuvable.');
-      k.statut = dans(LISTES.statutsCommentaire, d.statut, k.statut);
-      if (d.reponse !== undefined) k.reponse = texte(d.reponse, 2000);
-      return { changes: ['commentaires'] };
+    validerProtocole: function (db, me, d) {
+      exiger(db, me, d.projet_id, 'investigateur');
+      var p = projetOu(db, d.projet_id);
+      if (p.protocole_statut === 'Validé') erreur('Déjà validé.');
+      if (!p.protocole_resume && !p.protocole_lien) erreur('Ajoutez le lien du protocole sur le Drive ou son résumé avant de valider.');
+      p.protocole_statut = 'Validé'; p.protocole_version = '1'; p.protocole_valide_le = aujourdhui(); p.protocole_valide_par = me.nom;
+      noter(db, p.id, me.nom, 'Décision', 'Protocole validé.');
+      var changes = ['projets', 'journal'];
+      // Zita lance la revue de littérature dès la validation.
+      if (!demandeOuverte(db, p.id, 'Revue de littérature')) {
+        ouvrir(db, p.id, 'Revue de littérature', me, 'Revue de littérature à partir du protocole validé (lancée automatiquement à la validation).');
+        changes.push('demandes');
+      }
+      return { changes: changes };
+    },
+    validerAmendement: function (db, me, d) {
+      var am = trouver(db.amendements, d.id); if (!am) erreur('Amendement introuvable.');
+      exiger(db, me, am.projet_id, 'investigateur');
+      if (am.statut === 'Validé') erreur('Déjà validé.');
+      var p = projetOu(db, am.projet_id);
+      am.statut = 'Validé'; am.valide_le = aujourdhui(); am.valide_par = me.nom;
+      p.protocole_version = String((parseInt(p.protocole_version, 10) || 1) + 1);
+      noter(db, p.id, me.nom, 'Décision', 'Amendement n° ' + am.numero + ' validé : ' + am.motif + '.');
+      return { changes: ['amendements', 'projets', 'journal'] };
     },
 
+    // ---------- Travaux confiés à Zita ----------
+    confierZita: function (db, me, d) {
+      var p = projetOu(db, d.projet_id);
+      exiger(db, me, p.id, 'investigateur');
+      var type = dans(['Résumé protocole', 'Revue de littérature', 'Analyse', 'Poster', 'Choix des revues', 'Rédaction article'], d.type, '');
+      if (!type) erreur('Demande inconnue.');
+      var valide = p.protocole_statut === 'Validé';
+      var resultats = db.resultats.some(function (r) { return r.projet_id === p.id; });
+      if (type === 'Revue de littérature' && !valide) erreur('La revue de littérature se lance une fois le protocole validé.');
+      if (type === 'Analyse') {
+        if (!valide) erreur('L’analyse suit les méthodes du protocole : validez-le d’abord.');
+        if (oui(p.aveugle)) erreur('Lecture en aveugle en cours : pas d’analyse avant la levée de l’aveugle.');
+        var restantes = db.taches.filter(function (t) { return t.projet_id === p.id && t.categorie === 'Recueil / traitement des données' && t.statut !== 'Terminée' && t.statut !== 'Validée'; });
+        if (restantes.length) erreur('Il reste ' + restantes.length + ' tâche(s) de recueil ou de traitement des données à terminer.');
+      }
+      if ((type === 'Poster' || type === 'Choix des revues') && !resultats) erreur('Attendez que les résultats soient sortis.');
+      if (type === 'Rédaction article' && !texte(d.revue)) erreur('Choisissez la revue.');
+      if (demandeOuverte(db, p.id, type) && type !== 'Poster') erreur('Une demande de ce type est déjà en cours.');
+      var t = texte(d.texte, 6000);
+      var changes = ['demandes'];
+      if (type === 'Poster') {
+        if (d.choix === 'non') { p.poster_choix = 'non'; noter(db, p.id, me.nom, 'Décision', 'Pas de poster.'); return { changes: ['projets', 'journal'] }; }
+        if (d.choix === 'oui') {
+          p.poster_choix = 'oui';
+          p.poster_format_type = d.format_type === 'Congrès' ? 'Congrès' : 'Libre';
+          p.poster_congres = texte(d.congres, 200);
+          p.poster_format = texte(d.format, 2000);
+          if (!p.poster_format && p.poster_format_type === 'Libre') erreur('Décrivez le format attendu.');
+          changes.push('projets');
+          noter(db, p.id, me.nom, 'Décision', 'Poster : ' + (p.poster_format_type === 'Congrès' ? p.poster_congres : 'format libre') + '.'); changes.push('journal');
+        }
+        if (p.poster_choix !== 'oui') erreur('Choisissez d’abord de faire un poster.');
+        var n = db.documents.filter(function (x) { return x.projet_id === p.id && x.categorie === 'Poster'; }).length + 1;
+        t = 'Poster version ' + n + ' — format : ' + (p.poster_format_type === 'Congrès' ? 'imposé par ' + p.poster_congres : 'libre') +
+          (p.poster_format ? ' (' + p.poster_format + ')' : '') + (t ? '\nRemarques à intégrer : ' + t : '');
+      }
+      if (type === 'Rédaction article') {
+        var c = trouver(db.cibles, d.revue);
+        if (!c || c.projet_id !== p.id) erreur('Revue introuvable.');
+        db.cibles.forEach(function (x) { if (x.projet_id === p.id && x.statut === 'Choisie') x.statut = 'Proposée'; });
+        c.statut = 'Choisie'; p.revue_choisie = c.id;
+        t = (d.mode === 'forme' ? 'Ajuster la forme de l’article existant' : 'Rédiger l’article') + ' pour ' + c.revue +
+          ', selon les consignes aux auteurs de la revue.' + (t ? '\nConsignes : ' + t : '');
+        changes.push('cibles', 'projets');
+      }
+      ouvrir(db, p.id, type, me, t || type + ' demandé(e).');
+      noter(db, p.id, me.nom, 'Proposition', type + ' confié(e) à Zita.'); changes.push('journal');
+      toucher(db, p.id);
+      return { changes: changes };
+    },
+    ordonnerCibles: function (db, me, d) {
+      exiger(db, me, d.projet_id, 'investigateur');
+      (d.ids || []).forEach(function (id, i) { var c = trouver(db.cibles, id); if (c && c.projet_id === d.projet_id) c.rang = String(i + 1); });
+      return { changes: ['cibles'] };
+    },
+    choisirRevue: function (db, me, d) {
+      var c = trouver(db.cibles, d.id); if (!c) erreur('Revue introuvable.');
+      exiger(db, me, c.projet_id, 'investigateur');
+      var p = projetOu(db, c.projet_id);
+      db.cibles.forEach(function (x) { if (x.projet_id === p.id && x.statut === 'Choisie') x.statut = 'Proposée'; });
+      c.statut = 'Choisie'; p.revue_choisie = c.id;
+      noter(db, p.id, me.nom, 'Décision', 'Revue choisie : ' + c.revue + '.');
+      return { changes: ['cibles', 'projets', 'journal'] };
+    },
+    dossierArticle: function (db, me, d) {
+      exiger(db, me, d.projet_id, 'investigateur');
+      var p = projetOu(db, d.projet_id);
+      p.article_dossier = texte(d.lien, 1000);
+      return { changes: ['projets'] };
+    },
+
+    // ---------- Relecture par les auteurs : un mail avec le lien Drive, sans accès à la plateforme ----------
+    envoyerRelecture: function (db, me, d) {
+      exiger(db, me, d.projet_id, 'investigateur');
+      var p = projetOu(db, d.projet_id);
+      var lien = texte(d.lien, 1000);
+      if (!/^https?:\/\//.test(lien)) erreur('Il faut le lien du dossier Drive de soumission.');
+      var limite = texte(d.date_limite, 10);
+      var revision = /^En révision/.test(p.statut) || oui(d.revision);
+      if (revision && !limite) erreur('C’est une révision : indiquez la date limite de retour.');
+      var ids = d.ids || [];
+      var dest = destinataires(db, p.id, function (a) { return a.auteur === 'oui' && (!ids.length || ids.indexOf(a.id) >= 0); });
+      if (!dest.length) erreur('Aucun auteur sélectionné n’a d’adresse mail.');
+      var c = p.revue_choisie && trouver(db.cibles, p.revue_choisie);
+      var ctx = this, msg = texte(d.message, 4000);
+      dest.forEach(function (x) {
+        ctx.mails.push({ a: x.email, sujet: '[Relecture] ' + (p.titre_long || p.titre) + (revision ? ' — révision' : ''),
+          corps: 'Bonjour ' + x.nom + ',\n\n' +
+            (revision ? 'La révision de l’article' : 'L’article') + ' « ' + (p.titre_long || p.titre) + ' »' + (c ? ' (pour ' + c.revue + ')' : '') +
+            ' est prêt pour votre relecture.\n\nTous les fichiers de la soumission sont dans ce dossier :\n' + lien + '\n\n' +
+            (limite ? 'Merci de nous faire part de vos commentaires avant le ' + dateFr(limite) + (revision ? ', date limite de la révision' : '') + '.\n\n' : '') +
+            (msg ? msg + '\n\n' : '') + 'Vous pouvez répondre directement à ce mail.' + SIGNATURE });
+      });
+      db.envois.push({ id: nouvelId('en'), projet_id: p.id, type: revision ? 'Relecture de la révision' : 'Relecture', date: maintenant(), auteur: me.nom,
+        destinataires: dest.map(function (x) { return x.nom; }).join(', '), lien: lien, date_limite: limite, message: msg });
+      var changes = ['envois', 'journal', 'projets'];
+      if (limite) {
+        db.echeances.push({ id: nouvelId('e'), projet_id: p.id, evenement: 'Retour des relectures', nature: 'Relecture', date: limite, statut: 'À faire',
+          notes: 'Envoyé à ' + dest.length + ' auteur(s).', source: 'Zita', lien: lien, dernier_rappel: '' });
+        changes.push('echeances');
+      }
+      if (!revision) p.statut = 'Relecture co-auteurs';
+      noter(db, p.id, me.nom, 'Étape terminée', 'Envoyé en relecture à ' + dest.length + ' auteur(s).');
+      toucher(db, p.id);
+      return { changes: changes };
+    },
+
+    // ---------- Échanges ----------
     demander: function (db, me, d) {
-      var type = dans(LISTES.typesDemande, d.type, 'Question');
       var admin = estAdmin(me);
-      if (['Analyse', 'Régénération article', 'Revue de littérature'].indexOf(type) >= 0 && !admin) erreur('Réservé à la coordinatrice.');
-      exiger(db, me, d.projet_id, type === 'Relecture de thèse' ? 'contributeur' : 'relecteur');
+      if (!d.projet_id) { exigerAdmin(me); }
+      else exiger(db, me, d.projet_id, 'collaborateur');
+      var type = dans(['Question', 'Zita', 'Relecture de thèse', 'Analyse'], d.type, 'Question');
+      if (type === 'Analyse' && !admin) erreur('Passez par l’onglet Résultats.');
       var t = texte(d.texte, 4000), lien = texte(d.lien, 1000);
       if (!t && !lien) erreur('Le message est vide.');
-      db.demandes.push({ id: nouvelId('q'), projet_id: d.projet_id, type: type, auteur: me.nom, auteur_id: me.id, texte: t, lien: lien,
-        statut: 'Ouverte', reponse: '', date: maintenant(), date_reponse: '' });
-      var changes = ['demandes'];
-      if (type === 'Relecture de thèse') { noter(db, d.projet_id, me.nom, 'Proposition', 'Relecture du manuscrit de thèse demandée.'); changes.push('journal'); }
-      return { changes: changes };
+      ouvrir(db, d.projet_id || '', type, me, t, { lien: lien });
+      return { changes: ['demandes'] };
     },
     repondreDemande: function (db, me, d) {
       exigerAdmin(me);
       var q = trouver(db.demandes, d.id); if (!q) erreur('Demande introuvable.');
       q.statut = dans(LISTES.statutsDemande, d.statut, q.statut);
-      if (d.reponse !== undefined && d.reponse !== null) { q.reponse = texte(d.reponse, 8000); q.date_reponse = maintenant(); }
-      return { changes: ['demandes'] };
-    },
-
-    ajouterJournal: function (db, me, d) {
-      var droit = exiger(db, me, d.projet_id, 'contributeur');
-      var t = texte(d.texte, 3000);
-      if (!t) erreur('Le texte est vide.');
-      var type = dans(LISTES.typesJournal, d.type, 'Remarque');
-      if (droit !== 'admin' && (type === 'Décision' || type === 'Étape terminée' || type === 'Modification')) type = 'Proposition';
-      noter(db, d.projet_id, me.nom, type, t);
-      toucher(db, d.projet_id);
-      return { changes: ['journal', 'projets'] };
-    },
-
-    ajouterIdee: function (db, me, d) {
-      exiger(db, me, d.projet_id, 'relecteur');
-      var t = texte(d.texte, 2000);
-      if (!t) erreur("L'idée est vide.");
-      var p = trouver(db.projets, d.projet_id);
-      var statut = (estAdmin(me) && d.statut === 'À partager' && p && oui(p.commun_thomas)) ? 'À partager' : 'Idée';
-      db.idees.push({ id: nouvelId('i'), projet_id: d.projet_id, date: maintenant(), auteur: me.nom, texte: t, statut: statut, partagee_le: '' });
-      return { changes: ['idees'] };
-    },
-
-    statutIdee: function (db, me, d) {
-      exigerAdmin(me);
-      var i = trouver(db.idees, d.id);
-      if (!i) erreur('Idée introuvable.');
-      if (LISTES.statutsIdee.indexOf(d.statut) < 0) erreur('Statut inconnu.');
-      if (d.statut === 'À partager') {
-        var p = trouver(db.projets, i.projet_id);
-        if (!p || !oui(p.commun_thomas)) erreur("Ce projet n'est pas commun avec Thomas : rien n'est partagé avec Benoît.");
+      var changes = ['demandes'];
+      if (d.reponse !== undefined && d.reponse !== null && texte(d.reponse)) {
+        q.reponse = texte(d.reponse, 8000); q.date_reponse = maintenant();
+        var a = q.auteur_id && q.auteur_id !== me.id ? emailParticipant(db, q.projet_id, q.auteur_id) : '';
+        if (a) {
+          var p = trouver(db.projets, q.projet_id);
+          this.mails.push({ a: a, sujet: '[PRO-actif] Réponse : ' + (p ? p.titre : q.type),
+            corps: 'Bonjour ' + q.auteur + ',\n\nMarie-Pauline Talabard a répondu à votre message' + (p ? ' sur le projet « ' + p.titre + ' »' : '') + ' :\n\n' +
+              q.reponse + '\n\nVotre message : ' + q.texte + '\n\n' + this.url + SIGNATURE });
+        }
+        q.notifie = 'oui';
+        if (q.tache_id) { var t = trouver(db.taches, q.tache_id); if (t && t.statut === 'Aide demandée') { t.statut = 'À faire'; changes.push('taches'); } }
       }
-      i.statut = d.statut;
-      if (d.statut === 'Partagée' && !i.partagee_le) i.partagee_le = maintenant();
-      return { changes: ['idees'] };
+      return { changes: changes };
     },
 
+    // ---------- Fichiers ----------
     deposer: function (db, me, d) {
-      exiger(db, me, d.projet_id, 'contributeur');
+      exiger(db, me, d.projet_id, 'collaborateur');
       if (!this._stockage) erreur('Dépôt de fichiers indisponible.');
       var nom = texte(d.nom, 200) || 'fichier', mime = texte(d.mime, 100) || 'application/octet-stream';
       var b64 = String(d.base64 || '');
@@ -453,68 +798,108 @@ var ProActifCore = (function () {
       if (b64.length > 14000000) erreur('Fichier trop lourd (10 Mo au maximum).');
       var driveId = this._stockage.enregistrer(nom, mime, b64, d.projet_id);
       var f = { id: nouvelId('f'), projet_id: d.projet_id, nom: nom, mime: mime, drive_id: driveId,
-        taille: String(Math.round(b64.length * 0.75)), auteur: me.nom, date: maintenant() };
+        taille: String(Math.round(b64.length * 0.75)), auteur: me.nom, date: maintenant(), objet_id: texte(d.objet_id, 60) };
       db.fichiers.push(f);
       return { changes: ['fichiers'], id: f.id };
     },
     lireFichier: function (db, me, d) {
       var f = trouver(db.fichiers, d.id); if (!f) erreur('Fichier introuvable.');
-      exiger(db, me, f.projet_id, 'lecture');
+      exiger(db, me, f.projet_id, 'collaborateur');
       if (!this._stockage) erreur('Lecture de fichiers indisponible.');
       return { changes: [], brut: { nom: f.nom, mime: f.mime, base64: this._stockage.lire(f.drive_id) } };
-    },
-
-    enregistrerParticipant: function (db, me, d) {
-      exigerAdmin(me);
-      var nom = texte(d.nom, 120);
-      if (!nom) erreur('Il faut un nom.');
-      var p = d.id ? trouver(db.participants, d.id) : null;
-      var code = null;
-      if (!p) {
-        p = { id: nouvelId('u'), role: 'participant', actif: 'oui' };
-        db.participants.push(p);
-        code = genererCode(); p.code_hash = this._hash(code);
-      }
-      p.nom = nom;
-      p.email = texte(d.email, 200);
-      if (p.id !== me.id) p.actif = (d.actif === undefined || oui(d.actif)) ? 'oui' : 'non';
-      if (d.nouveauCode && p.id !== me.id) { code = genererCode(); p.code_hash = this._hash(code); }
-      var changes = ['participants'];
-      if (d.auteur_id) {
-        var a = trouver(db.auteurs, d.auteur_id);
-        if (a) { a.participant_id = p.id; changes.push('auteurs'); }
-      }
-      return { changes: changes, id: p.id, code: code };
-    },
-
-    definirAcces: function (db, me, d) {
-      exigerAdmin(me);
-      if (!trouver(db.participants, d.participant_id)) erreur('Participant introuvable.');
-      if (!trouver(db.projets, d.projet_id)) erreur('Projet introuvable.');
-      db.acces = db.acces.filter(function (a) { return !(a.participant_id === d.participant_id && a.projet_id === d.projet_id); });
-      if (LISTES.droits.indexOf(d.droit) >= 0) db.acces.push({ participant_id: d.participant_id, projet_id: d.projet_id, droit: d.droit });
-      return { changes: ['acces'] };
     }
   };
 
-  function traiter(db, req, hash, stockage) {
+  // Rattache des fichiers déjà déposés à une tâche.
+  function joindre(db, t, ids) {
+    (ids || []).forEach(function (fid) {
+      var f = trouver(db.fichiers, fid);
+      if (!f || f.projet_id !== t.projet_id) erreur('Fichier introuvable.');
+      f.objet_id = t.id;
+    });
+  }
+
+  // ---------- Rappels quotidiens de Zita (déclencheur Apps Script) ----------
+  function rappels(db, url, ref) {
+    Object.keys(TABLES).forEach(function (t) { if (!db[t]) db[t] = []; });
+    migrer(db);
+    ref = ref || aujourdhui();
+    var mails = [], ch = {};
+    var depuis = function (iso) { return iso ? -jours(String(iso).slice(0, 10), ref) : 9999; };
+    db.taches.forEach(function (t) {
+      if (t.statut !== 'À faire') return;
+      var p = trouver(db.projets, t.projet_id); if (!p || p.statut === 'En pause') return;
+      var a = emailParticipant(db, t.projet_id, t.participant_id); if (!a) return;
+      var j = jours(t.echeance, ref), motif = '';
+      if (j !== null && j <= 2 && depuis(t.dernier_rappel) >= 3) motif = j < 0 ? 'est en retard de ' + (-j) + ' jour(s)' : j === 0 ? 'est à rendre aujourd’hui' : 'est à rendre le ' + dateFr(t.echeance);
+      else if (j === null && depuis(t.maj) >= 14 && depuis(t.dernier_rappel) >= 14) motif = 'n’a pas avancé depuis deux semaines';
+      if (!motif) return;
+      t.dernier_rappel = ref; ch.taches = 1;
+      mails.push({ a: a, sujet: '[PRO-actif] Rappel : ' + t.titre,
+        corps: 'Bonjour ' + nomParticipant(db, t.participant_id) + ',\n\nLa tâche « ' + t.titre + ' » (projet « ' + p.titre + ' ») ' + motif + '.\n\n' +
+          'Si elle est faite, marquez-la comme terminée dans l’onglet Tâches. Si vous bloquez, utilisez « Demander de l’aide » ou répondez à ce mail.\n' + url + SIGNATURE });
+    });
+    db.echeances.forEach(function (e) {
+      if (e.statut !== 'À faire' || ['Révision', 'Relecture'].indexOf(e.nature) < 0 || !e.projet_id) return;
+      var j = jours(e.date, ref);
+      if (j === null || j > 7 || j < -3 || depuis(e.dernier_rappel) < 3) return;
+      var p = trouver(db.projets, e.projet_id); if (!p) return;
+      var dest = destinataires(db, p.id, function (a) { return estInvestigateur(a.role) || a.role === 'Collaborateur'; });
+      if (!dest.length) return;
+      e.dernier_rappel = ref; ch.echeances = 1;
+      dest.forEach(function (x) {
+        mails.push({ a: x.email, sujet: '[PRO-actif] Échéance proche : ' + e.evenement,
+          corps: 'Bonjour ' + x.nom + ',\n\n« ' + e.evenement + ' » (projet « ' + p.titre + ' ») ' +
+            (j < 0 ? 'est dépassée depuis ' + (-j) + ' jour(s)' : j === 0 ? 'tombe aujourd’hui' : 'tombe le ' + dateFr(e.date) + ', dans ' + j + ' jour(s)') +
+            ', et ce n’est pas encore marqué comme fait.\n\n' + url + SIGNATURE });
+      });
+    });
+    // Réponses de Zita (écrites dans le Sheet) : prévenir la personne qui a posé la question.
+    db.demandes.forEach(function (q) {
+      if (!q.reponse || q.notifie === 'oui') return;
+      q.notifie = 'oui'; ch.demandes = 1;
+      var u = trouver(db.participants, q.auteur_id);
+      if (!u || u.role === 'admin') return;
+      var a = emailParticipant(db, q.projet_id, q.auteur_id); if (!a) return;
+      var p = trouver(db.projets, q.projet_id);
+      mails.push({ a: a, sujet: '[PRO-actif] Réponse de Zita' + (p ? ' : ' + p.titre : ''),
+        corps: 'Bonjour ' + q.auteur + ',\n\nVotre message : ' + q.texte + '\n\nMa réponse :\n' + q.reponse + '\n\n' + url + SIGNATURE });
+    });
+    return { mails: mails, changes: Object.keys(ch) };
+  }
+
+  function traiter(db, req, hash, stockage, url) {
     try {
       Object.keys(TABLES).forEach(function (t) { if (!db[t]) db[t] = []; });
+      var migres = migrer(db);
       var me = identifier(db, req.code, hash);
       var fn = ACTIONS[req.action];
       if (!fn) erreur('Action inconnue.');
-      var r = fn.call({ _hash: hash, _stockage: stockage }, db, me, req.donnees || {});
-      if (r.brut) return { reponse: { ok: true, fichier: r.brut }, changes: [] };
+      var ctx = { _hash: hash, _stockage: stockage, mails: [], url: url || 'https://mariepop.github.io/pro-actif/' };
+      var r = fn.call(ctx, db, me, req.donnees || {});
+      if (r.brut) return { reponse: { ok: true, fichier: r.brut }, changes: [], mails: [] };
       var rep = { ok: true, etat: etat(db, me) };
       if (r.code) rep.code = r.code;
       if (r.id) rep.id = r.id;
-      return { reponse: rep, changes: r.changes || [] };
+      if (ctx.mails.length) rep.mails = ctx.mails.map(function (m) { return m.a; });
+      var changes = (r.changes || []).concat(r.changes && r.changes.length ? migres : []);
+      return { reponse: rep, changes: changes, mails: ctx.mails };
     } catch (e) {
-      return { reponse: { ok: false, erreur: e.utilisateur ? e.message : 'Erreur interne : ' + e.message }, changes: [] };
+      return { reponse: { ok: false, erreur: e.utilisateur ? e.message : 'Erreur interne : ' + e.message }, changes: [], mails: [] };
     }
   }
+  function identifier(db, code, hash) {
+    code = texte(code, 200);
+    if (!code) erreur('Code manquant.');
+    var h = hash(code);
+    for (var i = 0; i < db.participants.length; i++) {
+      var p = db.participants[i];
+      if (p.code_hash === h && oui(p.actif)) return p;
+    }
+    erreur('Code inconnu ou désactivé.');
+  }
 
-  return { TABLES: TABLES, LISTES: LISTES, traiter: traiter, genererCode: genererCode, pointsSigaps: pointsSigaps };
+  return { TABLES: TABLES, LISTES: LISTES, traiter: traiter, rappels: rappels, migrer: migrer, genererCode: genererCode, pointsSigaps: pointsSigaps };
 })();
 
 if (typeof module !== 'undefined') module.exports = ProActifCore;

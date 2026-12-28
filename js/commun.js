@@ -71,7 +71,8 @@ window.PA = (function () {
   function ligne(table, id) { return (S.etat[table] || []).filter(function (r) { return r.id === id; })[0]; }
   function parNum(champ) { return function (a, b) { return (parseFloat(a[champ]) || 99) - (parseFloat(b[champ]) || 99); }; }
   function nomDe(id) { var u = (S.etat.participants || []).filter(function (x) { return x.id === id; })[0]; return u ? u.nom : ''; }
-  function niveau(p) { return { lecture: 1, relecteur: 2, contributeur: 3, admin: 9 }[p.droit] || 0; }
+  function niveau(p) { return { collaborateur: 3, investigateur: 5, admin: 9 }[p.droit] || 0; }
+  function investigateur(p) { return niveau(p) >= 5; }
   function initiales(nom) { return String(nom || '?').split(/[\s-]+/).filter(Boolean).map(function (m) { return m[0]; }).slice(0, 2).join('').toUpperCase(); }
 
   // Étapes « actives » pour mesurer l'avancement.
@@ -101,6 +102,10 @@ window.PA = (function () {
       document.body.classList.remove('chargement');
       if (!rep.ok) throw new Error(rep.erreur || 'Erreur.');
       if (rep.etat) S.etat = rep.etat;
+      if (rep.mails && rep.mails.length) {
+        var n = rep.mails.length;
+        setTimeout(function () { toast(DEMO ? 'Démo : ' + n + ' mail(s) de Zita préparé(s), non envoyé(s)' : n + ' mail(s) envoyé(s) par Zita'); }, 1700);
+      }
       return rep;
     }, function (e) {
       document.body.classList.remove('chargement');
@@ -128,12 +133,20 @@ window.PA = (function () {
       r.readAsDataURL(file);
     });
   }
-  function deposer(pid, file) {
+  function deposer(pid, file, objetId) {
     if (!file) return Promise.resolve('');
-    if (file.size > 10 * 1024 * 1024) return Promise.reject(new Error('Fichier trop lourd (10 Mo au maximum).'));
+    if (file.size > 10 * 1024 * 1024) return Promise.reject(new Error('Fichier trop lourd (10 Mo au maximum) : ' + file.name));
     return lireEnBase64(file).then(function (b64) {
-      return appeler('deposer', { projet_id: pid, nom: file.name, mime: file.type || 'application/octet-stream', base64: b64 });
+      return appeler('deposer', { projet_id: pid, nom: file.name, mime: file.type || 'application/octet-stream', base64: b64, objet_id: objetId || '' });
     }).then(function (rep) { return rep.id; });
+  }
+  // Plusieurs fichiers à la suite ; renvoie la liste des identifiants.
+  function deposerPlusieurs(pid, files, objetId) {
+    var ids = [], suite = Promise.resolve();
+    Array.prototype.forEach.call(files || [], function (f) {
+      suite = suite.then(function () { return deposer(pid, f, objetId).then(function (id) { ids.push(id); }); });
+    });
+    return suite.then(function () { return ids; });
   }
   function ouvrirFichier(id) {
     var f = ligne('fichiers', id);
@@ -199,37 +212,57 @@ window.PA = (function () {
   }
 
   // ---------- Formulaires des tables ----------
+  // Personnes à qui on peut confier une tâche : membres du projet qui ont un accès, et MPT.
   function listeParticipantsProjet(pid) {
-    var ids = (S.etat.acces || []).filter(function (a) { return a.projet_id === pid; }).map(function (a) { return a.participant_id; });
-    var l = [{ v: S.etat.me.id, n: S.etat.me.nom + ' (moi)' }];
-    (S.etat.participants || []).forEach(function (u) { if (ids.indexOf(u.id) >= 0 && u.id !== S.etat.me.id) l.push({ v: u.id, n: u.nom }); });
+    var l = [{ v: S.etat.me.id, n: S.etat.me.nom + ' (moi)' }], vus = {}; vus[S.etat.me.id] = 1;
+    de('auteurs', pid).forEach(function (a) {
+      if (a.participant_id && !vus[a.participant_id] && (a.role === 'Collaborateur' || /^Investigateur/.test(a.role))) {
+        vus[a.participant_id] = 1; l.push({ v: a.participant_id, n: a.nom + ' · ' + a.role.toLowerCase() });
+      }
+    });
+    (S.etat.participants || []).forEach(function (u) { if (u.role === 'admin' && !vus[u.id]) l.push({ v: u.id, n: 'MPT' }); });
     return l;
   }
   var FORMES = {
-    auteurs: { titre: 'Auteur', champs: function (L) { return [
-      { n: 'nom', l: 'Nom', requis: true },
-      { n: 'ordre', l: 'Ordre', t: 'number', demi: true }, { n: 'role', l: 'Rôle', liste: L.rolesAuteur, defaut: 'Co-auteur', demi: true },
-      { n: 'affiliation', l: 'Affiliation', t: 'textarea' },
-      { n: 'email', l: 'E-mail (facultatif)', t: 'email' }]; } },
     documents: { titre: 'Document ou lien', fichier: true, champs: function (L) { return [
       { n: 'titre', l: 'Titre', requis: true },
       { n: 'categorie', l: 'Catégorie', liste: L.categoriesDoc, demi: true }, { n: 'version', l: 'Version', ph: 'v2, R1…', demi: true },
       { n: 'lien', l: 'Lien (Drive, OneDrive…)', t: 'url', ph: 'https://' },
       { n: 'fichier', l: 'ou déposer un fichier (10 Mo max)', t: 'file' },
-      { n: 'date', l: 'Date', t: 'date' }]; },
+      { n: 'date', l: 'Date', t: 'date', demi: true }, { n: 'statut', l: 'État', liste: L.statutsDoc, demi: true }]; },
       note: 'Jamais de donnée de patient (nom, IPP, date de naissance, numéro d’examen).' },
     soumissions: { titre: 'Soumission', champs: function (L) { return [
       { n: 'revue', l: 'Revue', requis: true },
       { n: 'impact', l: 'Impact factor', demi: true, ph: '≈ 4,7' }, { n: 'reference', l: 'Référence du manuscrit', demi: true },
       { n: 'date_soumission', l: 'Soumis le', t: 'date', demi: true }, { n: 'decision', l: 'Décision', liste: L.decisions, demi: true },
-      { n: 'date_decision', l: 'Décision le', t: 'date' },
-      { n: 'notes', l: 'Notes (reviewers, motifs…)', t: 'textarea' }]; } },
-    cibles: { titre: 'Revue cible', champs: function (L) { return [
+      { n: 'date_decision', l: 'Décision le', t: 'date', demi: true },
+      { n: 'date_limite', l: 'Date limite de la révision', t: 'date', demi: true, aide: 'En cas de révision. Vide : 30 j (mineure) ou 60 j (majeure).' },
+      { n: 'notes', l: 'Notes (reviewers, motifs…)', t: 'textarea' }]; },
+      note: 'Une révision ajoute automatiquement l’échéance, et Zita relance l’équipe quand elle approche.' },
+    cibles: { titre: 'Revue', champs: function (L) { return [
       { n: 'revue', l: 'Revue', requis: true },
-      { n: 'rang', l: 'Rang', t: 'number', demi: true }, { n: 'impact', l: 'Impact factor', demi: true, ph: '≈ 4,7' },
-      { n: 'scope', l: 'Scope / adéquation', t: 'textarea', ph: 'Pourquoi cette revue : thématique, type d’article accepté, délais…' },
-      { n: 'statut', l: 'Statut', liste: L.statutsCible },
-      { n: 'notes', l: 'Notes', t: 'textarea' }]; } },
+      { n: 'impact', l: 'Impact factor', demi: true, ph: '≈ 4,7' }, { n: 'quartile', l: 'Rang (quartile)', demi: true, ph: 'Q1' },
+      { n: 'scope', l: 'Thématique / type d’article', t: 'textarea' },
+      { n: 'justification', l: 'Pourquoi cette revue', t: 'textarea' },
+      { n: 'statut', l: 'Statut', liste: L.statutsCible }]; } },
+    taches: { titre: 'Tâche', champs: function (L, r) { return [
+      { n: 'titre', l: 'Tâche', requis: true },
+      { n: 'participant_id', l: 'Pour', liste: listeParticipantsProjet(r.projet_id), requis: true, demi: true }, { n: 'echeance', l: 'Pour le', t: 'date', demi: true },
+      { n: 'categorie', l: 'Type', liste: L.categoriesTache, aide: 'L’analyse se lance quand toutes les tâches de recueil / traitement des données sont terminées.' },
+      { n: 'details', l: 'Explications', t: 'textarea', ph: 'Ce qu’il faut faire, où trouver les fichiers, ce qu’on attend…' }]; },
+      note: 'Zita envoie la tâche par mail à la personne, répond à ses questions quand elle connaît la réponse, et la relance si la tâche n’avance pas.' },
+    biblio: { titre: 'Article de la bibliographie', champs: function () { return [
+      { n: 'titre', l: 'Titre', requis: true },
+      { n: 'auteurs', l: 'Auteurs', t: 'textarea' },
+      { n: 'revue', l: 'Revue', demi: true }, { n: 'annee', l: 'Année', demi: true },
+      { n: 'pmid', l: 'PMID', demi: true }, { n: 'doi', l: 'DOI', demi: true },
+      { n: 'impact', l: 'Impact factor', demi: true }, { n: 'mien', l: 'Article du service', t: 'case', demi: true },
+      { n: 'note', l: 'Ce qu’on en retient', t: 'textarea' }]; } },
+    amendements: { titre: 'Amendement au protocole', champs: function () { return [
+      { n: 'motif', l: 'Motif', requis: true, ph: 'Ajout d’un lecteur, changement de critère…' },
+      { n: 'resume', l: 'Ce qui change', t: 'textarea', grand: true },
+      { n: 'lien', l: 'Document sur le Drive', t: 'url', ph: 'https://' }]; },
+      note: 'Une fois validé, l’amendement ne peut plus être modifié.' },
     echeances: { titre: 'Échéance', champs: function (L, r) {
       var c = [];
       if (!r.id) c.push({ n: 'projet_id', l: 'Projet', liste: S.etat.projets.map(function (p) { return { v: p.id, n: p.titre }; }), vide: 'Congrès / général (aucun projet)' });
@@ -286,7 +319,9 @@ window.PA = (function () {
         return appeler('enregistrer', { table: table, ligne: d });
       }).then(function (rep) { rendreTout(); toast('Enregistré'); if (apresOk) apresOk(rep); });
     };
-    var peutSuppr = r.id && (admin() || (r.ajoute_par && r.ajoute_par === S.etat.me.id));
+    var pr = r.projet_id ? projet(r.projet_id) : null;
+    var peutSuppr = r.id && !(table === 'amendements' && r.statut === 'Validé') &&
+      (admin() || (pr && investigateur(pr)) || (r.ajoute_par && r.ajoute_par === S.etat.me.id));
     var suppr = peutSuppr ? function () {
       return appeler('supprimer', { table: table, id: r.id }).then(puis('Supprimé'));
     } : null;
@@ -344,9 +379,9 @@ window.PA = (function () {
   return {
     S: S, DEMO: DEMO, $: $, esc: esc, lsGet: lsGet, lsSet: lsSet, oui: oui, enDate: enDate, dateCourte: dateCourte,
     joursAvant: joursAvant, delai: delai, toast: toast, liensHtml: liensHtml, paragraphes: paragraphes, lienSur: lienSur,
-    options: options, admin: admin, projet: projet, de: de, ligne: ligne, parNum: parNum, nomDe: nomDe, niveau: niveau,
+    options: options, admin: admin, projet: projet, de: de, ligne: ligne, parNum: parNum, nomDe: nomDe, niveau: niveau, investigateur: investigateur,
     initiales: initiales, ETAPES: ETAPES, rangEtape: rangEtape, avancement: avancement, prochaineEcheance: prochaineEcheance,
-    appeler: appeler, puis: puis, echec: echec, lireFichier: lireFichier, deposer: deposer, ouvrirFichier: ouvrirFichier,
+    appeler: appeler, puis: puis, echec: echec, lireFichier: lireFichier, deposer: deposer, deposerPlusieurs: deposerPlusieurs, ouvrirFichier: ouvrirFichier,
     chargerImages: chargerImages, fenetre: fenetre, fermerFenetre: fermerFenetre, valeurs: valeurs, grille: grille, champ: champ,
     FORMES: FORMES, fenetreLigne: fenetreLigne, montrerCode: montrerCode, telecharger: telecharger, copier: copier,
     infobulle: infobulle,

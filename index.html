@@ -4,20 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>PRO-actif</title>
-  <meta name="description" content="Suivi des projets de recherche : avancement, auteurs, résultats, article, publication." />
+  <meta name="description" content="Suivi des projets de recherche : équipe, protocole, tâches, bibliographie, résultats, poster, revue, article." />
   <meta name="robots" content="noindex, nofollow" />
   <meta name="theme-color" content="#FAFAF9" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0E0E10" media="(prefers-color-scheme: dark)" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="PRO-actif" />
-  <link rel="icon" type="image/svg+xml" href="assets/logo.svg?v=5" />
-  <link rel="apple-touch-icon" href="assets/logo-180.png?v=5" />
-  <link rel="manifest" href="manifest.json?v=5" />
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg?v=6" />
+  <link rel="apple-touch-icon" href="assets/logo-180.png?v=6" />
+  <link rel="manifest" href="manifest.json?v=6" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
   <main class="page">
@@ -31,7 +31,7 @@
         <button type="submit" class="btn btn-plein">Entrer</button>
         <p id="erreur-connexion" class="erreur" role="alert"></p>
       </form>
-      <p id="note-demo" class="muted petit" hidden>Mode démo, données fictives. Codes : COORD-DEMO ou INTERNE-DEMO.</p>
+      <p id="note-demo" class="muted petit" hidden>Mode démo, données fictives. Codes : MPT-DEMO (tout), INVEST-DEMO (investigatrice) ou INTERNE-DEMO (collaborateur).</p>
     </section>
 
     <section id="vue-accueil" hidden>
@@ -55,7 +55,7 @@
           </button>
         </nav>
       </header>
-      <div id="bandeau-demo" class="bandeau" hidden>Démo : données fictives, rien n'est enregistré.</div>
+      <div id="bandeau-demo" class="bandeau" hidden>Démo : données fictives, rien n'est enregistré, aucun mail ne part.</div>
 
       <div class="barre">
         <div id="filtres" class="segments" role="tablist"></div>
@@ -69,27 +69,24 @@
         <aside id="laterale" class="col-laterale"></aside>
       </div>
     </section>
-  </main>
 
-  <div id="panneau" class="panneau" hidden>
-    <div class="panneau-fond" data-fermer></div>
-    <article class="panneau-corps" role="dialog" aria-modal="true" aria-labelledby="p-titre">
-      <header class="panneau-entete">
-        <button class="btn btn-icone" data-fermer aria-label="Fermer">
+    <section id="vue-projet" class="vue-projet" hidden>
+      <header class="projet-entete">
+        <button class="btn btn-icone" data-retour aria-label="Retour à l’accueil" title="Retour à l’accueil">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg>
         </button>
         <div class="p-titres">
           <p id="p-sur" class="surtitre"></p>
           <h2 id="p-titre"></h2>
+          <p id="p-role" class="muted petit"></p>
         </div>
         <button id="btn-modifier" class="btn" hidden>Modifier</button>
       </header>
-      <div id="p-onglets" class="onglets" role="tablist"></div>
-      <div id="p-contenu" class="panneau-contenu"></div>
-    </article>
-  </div>
-
-  <button id="barre-selection" class="barre-selection" hidden>Commenter la sélection</button>
+      <div id="bandeau-demo-p" class="bandeau" hidden>Démo : données fictives, rien n'est enregistré, aucun mail ne part.</div>
+      <nav id="p-onglets" class="onglets" role="tablist"></nav>
+      <div id="p-contenu" class="projet-contenu"></div>
+    </section>
+  </main>
 
   <dialog id="fenetre" class="fenetre">
     <form method="dialog" id="fenetre-form">
@@ -108,14 +105,14 @@
   <div id="infobulle" class="infobulle" role="tooltip" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="config.js?v=5"></script>
-  <script src="core.js?v=5"></script>
-  <script src="demo.js?v=5"></script>
+  <script src="config.js?v=6"></script>
+  <script src="core.js?v=6"></script>
+  <script src="demo.js?v=6"></script>
   <script src="lib/Sortable.min.js"></script>
-  <script src="js/commun.js?v=5"></script>
-  <script src="js/graphes.js?v=5"></script>
-  <script src="js/accueil.js?v=5"></script>
-  <script src="js/projet.js?v=5"></script>
+  <script src="js/commun.js?v=6"></script>
+  <script src="js/graphes.js?v=6"></script>
+  <script src="js/accueil.js?v=6"></script>
+  <script src="js/projet.js?v=6"></script>
   <script>PA.demarrer();</script>
 </body>
 </html>

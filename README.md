@@ -23,3 +23,13 @@ Règles : chaque projet est indépendant sauf s'il est marqué « commun avec Th
 - Droits : lecture, relecteur (commente), contributeur (interne : dépose, réalise ses tâches), coordinatrice.
 - Fichiers déposés : dossier privé « PRO-actif — fichiers » du Drive de la coordinatrice (via Apps Script).
 - Après avoir recollé `apps-script/a-coller.gs`, exécuter une fois `mettreAJour` (crée les onglets, autorise le Drive), puis déployer une nouvelle version.
+
+## v4 (déc. 2026)
+
+- Un clic sur une carte ouvre la **page du projet** en plein écran (adresse `#/p/<id>/<onglet>`, bouton retour du navigateur).
+- **Rôles par projet** : investigateur principal / secondaire (porteurs : attribuent les tâches, valident le protocole, lancent la revue de littérature, l'analyse, le poster, la rédaction, envoient en relecture), collaborateur (accès à tout le projet, fait ses tâches), co-auteur (pas d'accès, reçoit le lien Drive par mail pour la relecture). MPT (compte admin) peut tout faire.
+- **Équipe et auteurs** dans l'ordre d'autorship, avec adresses et affiliations ; **carnet d'adresses** qui pré-remplit les personnes déjà venues sur un autre projet.
+- Onglets : Aperçu, Tâches, Protocole (résumé + lien Drive, validation, amendements), Bibliographie, Résultats, Poster, Revue, Article, Échéances, Échanges. L'onglet « Journal & idées » est retiré.
+- **Mails de Zita** envoyés par Apps Script (`MailApp`) : tâche attribuée, tâche terminée, demande d'aide, relecture, réponses. **Rappels quotidiens** (déclencheur 8 h, `rappelsQuotidiens`) : tâches en retard ou qui n'avancent pas, révisions et relectures qui approchent, réponses de Zita écrites dans le Sheet.
+- Les travaux de fond (résumé du protocole, revue de littérature, analyse, poster, choix des revues, rédaction) sont faits par la tâche Zita quotidienne de 8 h 30.
+- Après avoir recollé `apps-script/a-coller.gs` : exécuter `mettreAJour` (autoriser Gmail et les déclencheurs), puis Déployer > Gérer les déploiements > nouvelle version.

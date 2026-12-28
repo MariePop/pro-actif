@@ -3,7 +3,7 @@
  * À coller dans Extensions > Apps Script du Google Sheet « PRO-actif — données »,
  * avec le fichier core.gs (copie de core.js).
  *
- * Première fois : exécuter initialiser() une fois ; le code coordinatrice s'affiche
+ * Première fois : exécuter initialiser() une fois ; le code MPT s'affiche
  * dans le journal d'exécution. Puis Déployer > Nouveau déploiement > Application Web,
  * « Exécuter en tant que : moi », « Accès : tout le monde ».
  */
@@ -65,7 +65,7 @@ function ecrire_(db, tables) {
   });
 }
 
-// Fichiers déposés (figures, documents) : dossier privé « PRO-actif — fichiers » du Drive de la coordinatrice.
+// Fichiers déposés (figures, documents) : dossier privé « PRO-actif — fichiers » du Drive de MPT.
 function dossier_() {
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('DOSSIER');
@@ -97,12 +97,50 @@ function doPost(e) {
   verrou.waitLock(20000);
   try {
     var db = lire_();
-    var r = ProActifCore.traiter(db, req, hash_, STOCKAGE_);
+    var r = ProActifCore.traiter(db, req, hash_, STOCKAGE_, url_());
     if (r.changes.length) ecrire_(db, r.changes);
+    envoyer_(r.mails);
     return repondre_(r.reponse);
   } finally {
     verrou.releaseLock();
   }
+}
+
+// Adresse de la plateforme, citée dans les mails de Zita.
+function url_() {
+  return PropertiesService.getScriptProperties().getProperty('URL_PLATEFORME') || 'https://mariepop.github.io/pro-actif/';
+}
+
+// Mails de Zita : envoyés depuis le compte Google de MPT, au nom de « Zita · PRO-actif ».
+function envoyer_(mails) {
+  (mails || []).forEach(function (m) {
+    try {
+      MailApp.sendEmail({ to: m.a, subject: m.sujet, body: m.corps, name: 'Zita · PRO-actif' });
+    } catch (e) {
+      Logger.log('Mail non envoyé à ' + m.a + ' : ' + e.message);
+    }
+  });
+}
+
+/** Lancé chaque jour par le déclencheur : rappels des tâches, des révisions, réponses de Zita. */
+function rappelsQuotidiens() {
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(30000);
+  try {
+    var db = lire_();
+    var r = ProActifCore.rappels(db, url_());
+    if (r.changes.length) ecrire_(db, r.changes);
+    envoyer_(r.mails);
+    Logger.log(r.mails.length + ' mail(s) envoyé(s).');
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+/** Installe le déclencheur quotidien (8 h) des rappels, une seule fois. */
+function installerRappels_() {
+  var deja = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'rappelsQuotidiens'; });
+  if (!deja) ScriptApp.newTrigger('rappelsQuotidiens').timeBased().everyDays(1).atHour(8).create();
 }
 
 function doGet() {
@@ -112,23 +150,26 @@ function doGet() {
 /** À exécuter une fois après une mise à jour : crée les onglets manquants et autorise le Drive (sans changer de code). */
 function mettreAJour() {
   var db = lire_();
+  ProActifCore.migrer(db);
   ecrire_(db, Object.keys(ProActifCore.TABLES));
   dossier_();
-  Logger.log('Onglets à jour, dossier de fichiers prêt.');
+  installerRappels_();
+  Logger.log('Onglets à jour, équipes converties, dossier de fichiers prêt, rappels quotidiens installés (8 h).');
 }
 
-/** À exécuter une seule fois : crée les onglets et le compte coordinatrice. */
+/** À exécuter une seule fois : crée les onglets et le compte MPT. */
 function initialiser() {
   var db = lire_();
   var tables = Object.keys(ProActifCore.TABLES);
   var admin = db.participants.filter(function (p) { return p.role === 'admin'; })[0];
   var code = ProActifCore.genererCode();
   if (!admin) {
-    admin = { id: 'u-mp', nom: 'Marie-Pauline Talabard', email: '', role: 'admin', actif: 'oui' };
+    admin = { id: 'u-mp', nom: 'MPT', email: '', role: 'admin', actif: 'oui' };
     db.participants.push(admin);
   }
   admin.code_hash = hash_(code);
   ecrire_(db, tables);
   dossier_();
-  Logger.log('Code coordinatrice (à garder, il ne sera plus affiché) : ' + code);
+  installerRappels_();
+  Logger.log('Code MPT (à garder, il ne sera plus affiché) : ' + code);
 }
