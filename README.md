@@ -1,12 +1,14 @@
-# PRO-actif
+# CAP-Recherche
+
+_Anciennement PRO-actif. Le Google Sheet et le dossier Drive gardent leur ancien nom. Site : https://mariepop.github.io/cap-recherche/ (dépôt `MariePop/cap-recherche`)._
 
 Suivi des projets de recherche de Marie-Pauline Talabard : fiche par projet, journal des étapes, idées à flaguer (et à partager avec Benoît/Thomas pour les projets communs), accès des participants par code personnel.
 
 - **Page** (`index.html`, `app.js`, `style.css`) : publique sur GitHub Pages, **sans aucune donnée**.
 - **Données** : Google Sheet privé « PRO-actif — données », servi par Google Apps Script (`apps-script/Code.gs` + `core.js` copié en `core.gs`).
-- **Mode démo** : tant que `config.js` est vide (ou avec `?demo=1`), la page tourne sur des données fictives. Codes : `COORD-DEMO`, `INVITE-DEMO`.
+- **Mode démo** : tant que `config.js` est vide (ou avec `?demo=1`), la page tourne sur des données fictives. Codes : `MPT-DEMO`, `INVEST-DEMO`, `INTERNE-DEMO`.
 
-Règles : chaque projet est indépendant sauf s'il est marqué « commun avec Thomas » ; une idée reste une idée ; jamais de donnée patient ; pas de résultat tant qu'une lecture est en aveugle.
+Règles : chaque projet est indépendant ; les échanges avec Benoît ne s'activent (option de MPT, onglet Échanges) que si Thomas Lefevre est collaborateur ou investigateur du projet ; une idée reste une idée ; jamais de donnée patient ; pas de résultat tant qu'une lecture est en aveugle.
 
 ## Installer le serveur (une fois)
 1. Ouvrir le Google Sheet « PRO-actif — données » > Extensions > Apps Script.

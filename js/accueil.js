@@ -1,4 +1,4 @@
-/* PRO-actif — connexion, accueil (cartes, Overview, SIGAPS), colonne latérale. */
+/* CAP-Recherche — connexion, accueil (cartes, Overview, SIGAPS), colonne latérale. */
 (function () {
   'use strict';
   var S = PA.S, $ = PA.$, esc = PA.esc, oui = PA.oui, de = PA.de, info = PA.G.info;

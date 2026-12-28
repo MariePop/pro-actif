@@ -1,4 +1,4 @@
-/* PRO-actif — page projet (pleine page) et ses onglets. v4 */
+/* CAP-Recherche — page projet (pleine page) et ses onglets. v4 */
 (function () {
   'use strict';
   var S = PA.S, $ = PA.$, esc = PA.esc, oui = PA.oui, de = PA.de, info = PA.G.info;
@@ -75,7 +75,7 @@
   PA.rendreProjet = function () {
     var p = PA.projet(S.projetOuvert);
     if (!p) { PA.fermerProjet(true); return; }
-    document.title = p.titre + ' · PRO-actif';
+    document.title = p.titre + ' · CAP';
     $('p-sur').textContent = [p.type, p.statut].filter(Boolean).join(' · ');
     $('p-titre').textContent = p.titre;
     $('p-role').textContent = monRole(p);
@@ -134,7 +134,8 @@
       (p.description ? '<div class="texte">' + PA.paragraphes(p.description) + '</div>' : vide('Pas encore de résumé.')) +
       '<dl class="fiche"><dt>Étape</dt><dd>' + esc(p.etape || '—') + '</dd>' +
       '<dt>Protocole</dt><dd>' + (p.protocole_statut === 'Validé' ? 'Validé · version ' + esc(p.protocole_version || '1') : 'En cours de rédaction') + '</dd>' +
-      (choisie ? '<dt>Revue visée</dt><dd>' + esc(choisie.revue) + '</dd>' : '') + '</dl></section>';
+      (choisie ? '<dt>Revue visée</dt><dd>' + esc(choisie.revue) + '</dd>' : '') +
+      (p.benoit === 'oui' && inv(p) ? '<dt>Benoît</dt><dd>Échanges activés (onglet Échanges)</dd>' : '') + '</dl></section>';
 
     // Avancement
     var taches = de('taches', p.id), faites = taches.filter(function (t) { return t.statut === 'Terminée' || t.statut === 'Validée'; }).length;
@@ -603,10 +604,20 @@
   function ongletArticle(p) {
     var cibles = de('cibles', p.id).sort(PA.parNum('rang'));
     var choisie = p.revue_choisie ? PA.ligne('cibles', p.revue_choisie) : null;
-    var h = '<section class="bloc">' + titreBloc('Rédaction', inv(p) ? bouton('data-article-lancer' + (cibles.length && !zitaEnCours(p, 'Rédaction article') ? '' : ' disabled'), 'Lancer la rédaction', true) : '') +
+    var dejaEcrit = de('documents', p.id).some(function (d) { return d.categorie === 'Manuscrit'; });
+    var enCours = zitaEnCours(p, 'Rédaction article');
+    var revision = de('soumissions', p.id).filter(function (s) { return /^Révision (mineure|majeure)$/.test(s.decision); })
+      .sort(function (a, b) { return String(b.date_decision).localeCompare(String(a.date_decision)); })[0];
+    var cta = !inv(p) ? '' : dejaEcrit
+      ? bouton('data-article-version' + (choisie && !enCours ? '' : ' disabled'), 'Nouvelle version', true)
+      : bouton('data-article-lancer' + (cibles.length && !enCours ? '' : ' disabled'), 'Lancer la rédaction', true);
+    var h = (revision && p.statut === 'En révision' ? '<div class="alerte info">' + esc(revision.revue) + ' demande une ' + esc(revision.decision.toLowerCase()) +
+        (revision.date_limite ? ', à rendre le ' + esc(PA.dateCourte(revision.date_limite, true)) : '') +
+        '. « Nouvelle version » : Zita intègre les reviews des reviewers et rédige la réponse point par point.</div>' : '') +
+      '<section class="bloc">' + titreBloc('Rédaction', cta) +
       (choisie ? '<p>Revue : <strong>' + esc(choisie.revue) + '</strong></p>' : vide('Choisissez d’abord la revue dans l’onglet Revue.')) +
       suiviZita(p, 'Rédaction article') +
-      '<p class="muted petit">Zita rédige l’article selon les consignes aux auteurs de la revue, ou ajuste seulement la forme d’un article déjà écrit.</p></section>';
+      '<p class="muted petit">Zita rédige l’article selon les consignes aux auteurs de la revue, ou ajuste seulement la forme d’un article déjà écrit. Pour une nouvelle version, elle intègre vos commentaires et les reviews des reviewers.</p></section>';
 
     // Fichiers de la soumission, par catégorie, avec leurs versions
     var cats = S.etat.listes.categoriesSoumission, docs = de('documents', p.id).filter(function (d) { return cats.indexOf(d.categorie) >= 0; });
@@ -658,6 +669,29 @@
         return PA.appeler('confierZita', d).then(PA.puis('Rédaction confiée à Zita'));
       }, { libelleOk: 'Confier à Zita' });
   }
+  function fenetreNouvelleVersion(p) {
+    var reviews = de('documents', p.id).filter(function (d) { return d.categorie === 'Reviews'; }).sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    var h = '<p class="etiquette">Reviews des reviewers</p>' +
+      (reviews.length ? reviews.map(function (d, i) {
+        return '<label class="case"><input type="checkbox" name="rv_' + esc(d.id) + '"' + (i === 0 ? ' checked' : '') + '> ' + esc(d.titre) + ' <span class="muted">' + esc(PA.dateCourte(d.date, true)) + '</span></label>';
+      }).join('') : '<p class="muted petit">Aucune review enregistrée dans le projet.</p>') +
+      champFichiers('Ajouter les reviews en fichier (PDF, Word…)') +
+      PA.champ({ n: 'reviews_texte', l: 'ou les coller ici', t: 'textarea', grand: true, ph: 'Texte du mail de décision : Reviewer 1… Reviewer 2…' }, '') +
+      PA.champ({ n: 'texte', l: 'Vos commentaires pour cette version', t: 'textarea', ph: 'Points à changer, ce qu’il faut garder, réponses à donner aux reviewers…' }, '') +
+      '<p class="muted petit">Zita intègre directement chaque remarque des reviewers dans le manuscrit, rédige la réponse point par point, et dépose les nouvelles versions dans « Documents à soumettre ». Elle cherche aussi le mail de décision de la revue dans la boîte de MPT.</p>';
+    PA.fenetre('Nouvelle version de l’article', h, function (form) {
+      var d = PA.valeurs(form), ids = reviews.filter(function (x) { return d['rv_' + x.id] === 'oui'; }).map(function (x) { return x.id; });
+      var aujourdhui = new Date().toISOString().slice(0, 10), files = fichiersDuFormulaire(form), suite = Promise.resolve();
+      Array.prototype.forEach.call(files, function (f) {
+        suite = suite.then(function () { return PA.deposer(p.id, f); }).then(function (fid) {
+          return PA.appeler('enregistrer', { table: 'documents', ligne: { projet_id: p.id, categorie: 'Reviews', titre: 'Reviews : ' + f.name, fichier_id: fid, date: aujourdhui, statut: 'Prêt' } });
+        }).then(function (rep) { ids.push(rep.id); });
+      });
+      return suite.then(function () {
+        return PA.appeler('confierZita', { projet_id: p.id, type: 'Rédaction article', mode: 'version', reviews: ids, reviews_texte: d.reviews_texte, texte: d.texte });
+      }).then(PA.puis('Nouvelle version confiée à Zita'));
+    }, { libelleOk: 'Confier à Zita', large: true });
+  }
   function fenetreRelecture(p) {
     var auteurs = de('auteurs', p.id).filter(function (a) { return a.auteur !== 'non'; }).sort(PA.parNum('ordre'));
     var revision = /^En révision/.test(p.statut);
@@ -700,11 +734,12 @@
   function ongletEchanges(p) {
     var l = de('demandes', p.id).filter(function (q) { return TRAVAUX.indexOf(q.type) < 0; }).sort(function (a, b) { return a.date.localeCompare(b.date); });
     var dest = PA.admin() ? [{ v: 'Zita', n: 'À Zita' }, { v: 'Question', n: 'Note pour moi' }] : [{ v: 'Question', n: 'À MPT' }, { v: 'Zita', n: 'À Zita' }];
+    if (p.benoit === 'oui' && inv(p)) dest.push({ v: 'Benoît', n: 'À Benoît, l’agent de Thomas (transmis par Zita)' });
     var h = '<section class="bloc">' + titreBloc('Échanges') +
       '<p class="muted petit">Zita répond d’elle-même aux points déjà connus et décidés (protocole, tâches, méthodes), en général dans la journée, et vous prévient par mail. Elle ne prend aucune décision : celles-ci restent à MPT et aux investigateurs.</p>' +
       (l.length ? '<div class="fil-zita">' + l.map(function (q) {
-        var qui = q.type === 'Zita' ? 'Zita' : 'MPT';
-        var vers = q.type === 'Zita' ? 'à Zita' : q.type === 'Aide' ? 'demande d’aide' : q.type === 'Relecture de thèse' ? 'relecture de thèse' : 'à MPT';
+        var qui = q.type === 'Zita' ? 'Zita' : q.type === 'Benoît' ? 'Benoît (via Zita)' : 'MPT';
+        var vers = q.type === 'Zita' ? 'à Zita' : q.type === 'Benoît' ? 'à Benoît' : q.type === 'Aide' ? 'demande d’aide' : q.type === 'Relecture de thèse' ? 'relecture de thèse' : 'à MPT';
         return '<div class="bulle moi"><span class="qui">' + esc(q.auteur) + ' · ' + esc(vers) + ' · ' + esc(PA.dateCourte(q.date)) + '</span>' + PA.paragraphes(q.texte) +
           (PA.lienSur(q.lien) ? lienExterne(q.lien, 'Ouvrir le lien') : '') + '</div>' +
           (q.reponse ? '<div class="bulle zita"><span class="qui">' + esc(qui) + ' · ' + esc(PA.dateCourte(q.date_reponse)) + '</span>' + PA.paragraphes(q.reponse) + '</div>'
@@ -714,6 +749,12 @@
       }).join('') + '</div>' : vide('Pas encore de message.')) +
       '<form class="ajout" data-form="question"><textarea name="texte" required maxlength="4000" placeholder="Votre message…"></textarea>' +
       '<div class="rangee"><select name="type">' + PA.options(dest) + '</select><button class="btn btn-plein">Envoyer</button></div></form></section>';
+    // Benoît : seulement si Thomas est collaborateur ou investigateur du projet.
+    if (PA.admin() && p.benoit_possible === 'oui') {
+      h += '<section class="bloc">' + titreBloc('Benoît, l’agent de Thomas') +
+        '<label class="case"><input type="checkbox" data-option-benoit' + (p.benoit === 'oui' ? ' checked' : '') + '> Échanger avec Benoît sur ce projet</label>' +
+        '<p class="muted petit">Thomas est dans l’équipe de ce projet. Activé, Zita peut transmettre vos messages à Benoît et lui résumer l’avancement (comme des informations, jamais comme des décisions). Si Thomas quitte l’équipe ou devient co-auteur, les échanges se coupent d’eux-mêmes.</p></section>';
+    }
     if (inv(p)) {
       var travaux = de('demandes', p.id).filter(function (q) { return TRAVAUX.indexOf(q.type) >= 0; }).sort(function (a, b) { return b.date.localeCompare(a.date); });
       if (travaux.length) h += '<section class="bloc">' + titreBloc('Travaux confiés à Zita') + '<ul class="demandes">' + travaux.map(function (q) {
@@ -749,6 +790,12 @@
   }
 
   // ================= Événements =================
+  $('p-contenu').addEventListener('change', function (ev) {
+    if (ev.target.matches('[data-option-benoit]')) {
+      PA.appeler('optionBenoit', { projet_id: S.projetOuvert, actif: ev.target.checked ? 'oui' : 'non' })
+        .then(PA.puis(ev.target.checked ? 'Échanges avec Benoît activés' : 'Échanges avec Benoît désactivés')).catch(function (e) { PA.toast(e.message); PA.rendre(); });
+    }
+  });
   $('p-contenu').addEventListener('submit', function (ev) {
     ev.preventDefault();
     var f = ev.target;
@@ -840,6 +887,7 @@
     if (quand('[data-choisir]')) { PA.appeler('choisirRevue', { id: a('data-choisir') }).then(PA.puis('Revue choisie')).catch(PA.echec); return; }
     // Article
     if (quand('[data-article-lancer]')) { fenetreLancerArticle(p); return; }
+    if (quand('[data-article-version]')) { fenetreNouvelleVersion(p); return; }
     if (quand('[data-dossier-article]')) {
       PA.fenetre('Dossier Drive de soumission', PA.champ({ n: 'lien', l: 'Lien du dossier (tous les fichiers de la soumission)', t: 'url', ph: 'https://drive.google.com/…' }, p.article_dossier),
         function (form) { return PA.appeler('dossierArticle', { projet_id: p.id, lien: PA.valeurs(form).lien }).then(PA.puis('Dossier enregistré')); });
@@ -873,8 +921,7 @@
       { n: 'etape', l: 'Étape en cours', ph: 'Ce qui se passe maintenant' },
       { n: 'description', l: 'Résumé', t: 'textarea', grand: true },
       { n: 'liens', l: 'Liens de travail', t: 'textarea', ph: 'Un lien par ligne, éventuellement « Nom | https://… » (dossier Drive, données…)' },
-      { n: 'aveugle', l: 'Lecture en aveugle en cours', t: 'case' },
-      { n: 'commun_thomas', l: 'Zita peut en parler avec Benoît, l’agent de Thomas', t: 'case' }], p) +
+      { n: 'aveugle', l: 'Lecture en aveugle en cours', t: 'case' }], p) +
       '<input type="hidden" name="porteur" value="' + esc(p.porteur || '') + '">' +
       '<p class="muted petit">L’équipe (investigateurs, collaborateurs, co-auteurs) se gère dans l’Aperçu du projet. Aucune donnée de patient : ni nom, ni IPP, ni date de naissance, ni numéro d’examen.</p>';
     PA.fenetre(nouveau ? 'Nouveau projet' : 'Modifier le projet', h, function (form) {

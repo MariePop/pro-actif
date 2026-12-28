@@ -1,4 +1,4 @@
-/* PRO-actif — graphiques (HTML/SVG légers, sans bibliothèque). */
+/* CAP-Recherche — graphiques (HTML/SVG légers, sans bibliothèque). */
 PA.G = (function () {
   'use strict';
   var esc = PA.esc;

@@ -1,5 +1,5 @@
 /*
- * PRO-actif — serveur Google Apps Script.
+ * CAP-Recherche — serveur Google Apps Script.
  * À coller dans Extensions > Apps Script du Google Sheet « PRO-actif — données »,
  * avec le fichier core.gs (copie de core.js).
  *
@@ -78,7 +78,7 @@ var STOCKAGE_ = {
   enregistrer: function (nom, mime, base64, projetId) {
     var blob = Utilities.newBlob(Utilities.base64Decode(base64), mime, nom);
     var f = dossier_().createFile(blob);
-    f.setDescription('PRO-actif · ' + projetId);
+    f.setDescription('CAP-Recherche · ' + projetId);
     return f.getId();
   },
   lire: function (driveId) {
@@ -108,14 +108,14 @@ function doPost(e) {
 
 // Adresse de la plateforme, citée dans les mails de Zita.
 function url_() {
-  return PropertiesService.getScriptProperties().getProperty('URL_PLATEFORME') || 'https://mariepop.github.io/pro-actif/';
+  return PropertiesService.getScriptProperties().getProperty('URL_PLATEFORME') || 'https://mariepop.github.io/cap-recherche/';
 }
 
-// Mails de Zita : envoyés depuis le compte Google de MPT, au nom de « Zita · PRO-actif ».
+// Mails de Zita : envoyés depuis le compte Google de MPT, au nom de « Zita · CAP-Recherche ».
 function envoyer_(mails) {
   (mails || []).forEach(function (m) {
     try {
-      MailApp.sendEmail({ to: m.a, subject: m.sujet, body: m.corps, name: 'Zita · PRO-actif' });
+      MailApp.sendEmail({ to: m.a, subject: m.sujet, body: m.corps, name: 'Zita · CAP-Recherche' });
     } catch (e) {
       Logger.log('Mail non envoyé à ' + m.a + ' : ' + e.message);
     }
@@ -144,7 +144,7 @@ function installerRappels_() {
 }
 
 function doGet() {
-  return repondre_({ ok: true, service: 'PRO-actif' });
+  return repondre_({ ok: true, service: 'CAP-Recherche' });
 }
 
 /** À exécuter une fois après une mise à jour : crée les onglets manquants et autorise le Drive (sans changer de code). */

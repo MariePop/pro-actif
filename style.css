@@ -1,16 +1,17 @@
 :root {
-  --fond: #FAFAF9;
+  --fond: #F7F6F3;
   --surface: #FFFFFF;
-  --surface-2: #F4F4F2;
-  --trait: #E7E5E1;
-  --trait-fort: #D6D3CE;
-  --texte: #17171A;
-  --texte-2: #57534E;
-  --texte-3: #8A857E;
-  --accent: #17171A;
+  --surface-2: #F1EFEA;
+  --trait: #E5E2DB;
+  --trait-fort: #D3CEC4;
+  --texte: #13243A;
+  --texte-2: #4B586A;
+  --texte-3: #7D8796;
+  --accent: #12304F;
   --accent-texte: #FFFFFF;
-  --or: #B7841C;
-  --or-fond: #FBF3E0;
+  --corail: #FF6B4A;
+  --or: #C9452A;
+  --or-fond: #FFEDE7;
   --rouge: #B42318;
   --rouge-fond: #FDECEA;
   --vert: #1E7A4C;
@@ -28,9 +29,9 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --fond: #0E0E10; --surface: #161618; --surface-2: #1D1D20; --trait: #2A2A2E; --trait-fort: #3A3A3F;
-    --texte: #F2F1EF; --texte-2: #B5B1AA; --texte-3: #85817A; --accent: #F2F1EF; --accent-texte: #111113;
-    --or: #E0A526; --or-fond: #2B2312; --rouge: #F2826F; --rouge-fond: #2E1714; --vert: #5CC08A; --vert-fond: #12261B;
+    --fond: #0C1A2B; --surface: #11233A; --surface-2: #172C46; --trait: #22385A; --trait-fort: #2E4A70;
+    --texte: #F4F1EA; --texte-2: #B9C1CD; --texte-3: #8693A7; --accent: #F4F1EA; --accent-texte: #12304F;
+    --corail: #FF6B4A; --or: #FF8A6E; --or-fond: #3A1F1A; --rouge: #F2826F; --rouge-fond: #2E1714; --vert: #5CC08A; --vert-fond: #12261B;
     --bleu: #8AA9F5; --bleu-fond: #151D33; --rose: #E58BB6; --rose-fond: #2C1622;
     --serie-1: #338ced; --serie-2: #e76624; --serie-3: #00a888; --serie-4: #d28e05; --serie-5: #e24d8b; --serie-6: #0aac23; --grille: #303030; --base: #474747;
     color-scheme: dark;

@@ -1,4 +1,4 @@
-/* PRO-actif — outils communs, état, appels au serveur, fenêtres. */
+/* CAP-Recherche — outils communs, état, appels au serveur, fenêtres. */
 window.PA = (function () {
   'use strict';
   var API = (window.PROACTIF_API || '').trim();

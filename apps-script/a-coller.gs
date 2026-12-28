@@ -1,5 +1,5 @@
 /*
- * PRO-actif — moteur commun (v4).
+ * CAP-Recherche — moteur commun (v4).
  * Tourne dans le navigateur (mode démo) et dans Google Apps Script (collé dans Code.gs).
  * Il reçoit les tables, les modifie et dit lesquelles ont changé. Les fichiers passent
  * par un « stockage » fourni par l'hôte ; les mails de Zita sont renvoyés à l'hôte, qui les envoie.
@@ -60,7 +60,7 @@ var ProActifCore = (function () {
     categoriesTache: ['Recueil / traitement des données', 'Rédaction', 'Autre'],
     typesResultat: ['Figure', 'Tableau', 'Graphe', 'Texte'],
     formatsGraphe: ['barres', 'lignes'],
-    typesDemande: ['Question', 'Zita', 'Aide', 'Résumé protocole', 'Revue de littérature', 'Analyse', 'Poster', 'Choix des revues', 'Rédaction article', 'Relecture de thèse'],
+    typesDemande: ['Question', 'Zita', 'Benoît', 'Aide', 'Résumé protocole', 'Revue de littérature', 'Analyse', 'Poster', 'Choix des revues', 'Rédaction article', 'Relecture de thèse'],
     statutsDemande: ['Ouverte', 'En cours', 'Traitée'],
     statutsProtocole: ['Brouillon', 'Validé'],
     categoriesSigaps: ['A', 'B', 'C', 'D', 'E', 'NC'],
@@ -83,7 +83,7 @@ var ProActifCore = (function () {
     publications: { prefixe: 'pub', requis: 'titre', niveau: 'admin', global: true, sansProjet: true }
   };
   var NIVEAU = { collaborateur: 3, investigateur: 5, admin: 9 };
-  var SIGNATURE = '\n\nZita\nAssistante de recherche de Marie-Pauline Talabard (PRO-actif)\n' +
+  var SIGNATURE = '\n\nZita\nAssistante de recherche de Marie-Pauline Talabard (CAP-Recherche)\n' +
     'Je ne prends aucune décision : pour toute décision, adressez-vous à Marie-Pauline Talabard.';
 
   function nouvelId(prefixe) {
@@ -123,6 +123,20 @@ var ProActifCore = (function () {
     return estInvestigateur(role) ? 'investigateur' : role === 'Collaborateur' ? 'collaborateur' : '';
   }
   function membresDe(db, pid) { return db.auteurs.filter(function (a) { return a.projet_id === pid; }); }
+  // Échanges avec Benoît (agent de Thomas) : possibles seulement si Thomas est collaborateur ou investigateur du projet.
+  var THOMAS = /thomas\s+lef[eèé]vre/i;
+  function thomasActif(db, pid) {
+    return membresDe(db, pid).some(function (a) { return THOMAS.test(a.nom) && droitDuRole(a.role); });
+  }
+  function verifierBenoit(db, pid, me) {
+    var p = trouver(db.projets, pid);
+    if (p && p.commun_thomas === 'oui' && !thomasActif(db, pid)) {
+      p.commun_thomas = 'non';
+      noter(db, pid, me.nom, 'Modification', 'Échanges avec Benoît coupés : Thomas n’est plus collaborateur ni investigateur du projet.');
+      return true;
+    }
+    return false;
+  }
   function droitSur(db, me, projetId) {
     if (estAdmin(me)) return 'admin';
     var best = '';
@@ -181,7 +195,12 @@ var ProActifCore = (function () {
     db.auteurs.forEach(function (a) {
       if (LISTES.rolesProjet.indexOf(a.role) < 0) {
         var acc = a.participant_id && db.acces.some(function (x) { return x.participant_id === a.participant_id && x.projet_id === a.projet_id; });
-        a.role = acc ? 'Collaborateur' : 'Co-auteur'; ch.auteurs = 1;
+        var u = a.participant_id && trouver(db.participants, a.participant_id);
+        var pr = trouver(db.projets, a.projet_id);
+        if (u && u.role === 'admin') a.role = 'Investigateur principal';
+        else if (THOMAS.test(a.nom) && pr && pr.commun_thomas === 'oui') a.role = 'Collaborateur';
+        else a.role = acc ? 'Collaborateur' : 'Co-auteur';
+        ch.auteurs = 1;
       }
       if (a.auteur !== 'oui' && a.auteur !== 'non') { a.auteur = 'oui'; ch.auteurs = 1; }
     });
@@ -215,7 +234,10 @@ var ProActifCore = (function () {
     var res = {
       me: { id: me.id, nom: admin ? 'MPT' : me.nom, role: me.role },
       projets: db.projets.filter(function (p) { return ids[p.id]; }).map(function (p) {
-        var c = {}; for (var k in p) c[k] = p[k]; c.droit = ids[p.id]; return c;
+        var c = {}; for (var k in p) c[k] = p[k]; c.droit = ids[p.id];
+        c.benoit_possible = thomasActif(db, p.id) ? 'oui' : 'non';
+        c.benoit = c.benoit_possible === 'oui' && p.commun_thomas === 'oui' ? 'oui' : 'non';
+        return c;
       }),
       listes: LISTES
     };
@@ -230,7 +252,7 @@ var ProActifCore = (function () {
     res.echeances = db.echeances.filter(function (r) { return ids[r.projet_id] || (!r.projet_id && (admin || r.source === 'Congrès')); });
     // Demandes : MPT voit tout ; un investigateur, celles de ses projets ; un collaborateur, les siennes
     // et le suivi du travail de Zita (pas les questions des autres).
-    var privees = ['Question', 'Zita', 'Aide', 'Relecture de thèse'];
+    var privees = ['Question', 'Zita', 'Benoît', 'Aide', 'Relecture de thèse'];
     res.demandes = db.demandes.filter(function (r) {
       if (admin) return true;
       if (!ids[r.projet_id]) return false;
@@ -327,7 +349,7 @@ var ProActifCore = (function () {
   function mailTache(ctx, db, t, p, nouveau) {
     var a = emailParticipant(db, t.projet_id, t.participant_id);
     if (!a) return;
-    ctx.mails.push({ a: a, sujet: '[PRO-actif] ' + (nouveau ? 'Nouvelle tâche' : 'Tâche modifiée') + ' : ' + t.titre,
+    ctx.mails.push({ a: a, sujet: '[CAP] ' + (nouveau ? 'Nouvelle tâche' : 'Tâche modifiée') + ' : ' + t.titre,
       corps: 'Bonjour ' + nomParticipant(db, t.participant_id) + ',\n\n' +
         (nouveau ? 'Une tâche vous a été attribuée' : 'Une de vos tâches a été modifiée') + ' sur le projet « ' + p.titre + ' ».\n\n' +
         'Tâche : ' + t.titre + '\n' + (t.echeance ? 'Pour le : ' + dateFr(t.echeance) + '\n' : '') +
@@ -348,7 +370,7 @@ var ProActifCore = (function () {
       var titre = texte(d.titre, 200);
       if (!titre) erreur('Le projet doit avoir un titre.');
       var nouveau = !p;
-      if (!p) { p = { id: nouvelId('p'), epingle: 'non', ordre: '0', synthese: '', protocole_statut: 'Brouillon' }; db.projets.push(p); }
+      if (!p) { p = { id: nouvelId('p'), epingle: 'non', ordre: '0', synthese: '', protocole_statut: 'Brouillon', commun_thomas: 'non' }; db.projets.push(p); }
       var avant = p.statut;
       p.titre = titre;
       p.titre_long = texte(d.titre_long, 500);
@@ -357,7 +379,6 @@ var ProActifCore = (function () {
       p.etape = texte(d.etape, 500);
       p.description = texte(d.description, 4000);
       p.porteur = texte(d.porteur, 200);
-      p.commun_thomas = oui(d.commun_thomas) ? 'oui' : 'non';
       p.aveugle = oui(d.aveugle) ? 'oui' : 'non';
       p.liens = texte(d.liens, 3000);
       p.maj = maintenant();
@@ -411,13 +432,24 @@ var ProActifCore = (function () {
       if (!m.participant_id && c.participant_id && droitDuRole(m.role)) m.participant_id = c.participant_id;
       if (m.participant_id && !c.participant_id) c.participant_id = m.participant_id;
       toucher(db, p.id);
+      verifierBenoit(db, p.id, me);
       if (nouveau) noter(db, p.id, me.nom, 'Modification', 'Équipe : ' + nom + ' ajouté(e) (' + m.role + ').');
       return { changes: ['auteurs', 'contacts', 'projets', 'journal'], id: m.id };
     },
     supprimerMembre: function (db, me, d) {
       exigerAdmin(me);
+      var m = trouver(db.auteurs, d.id);
       db.auteurs = db.auteurs.filter(function (a) { return a.id !== d.id; });
-      return { changes: ['auteurs'] };
+      if (m) verifierBenoit(db, m.projet_id, me);
+      return { changes: ['auteurs', 'projets', 'journal'] };
+    },
+    optionBenoit: function (db, me, d) {
+      exigerAdmin(me);
+      var p = projetOu(db, d.projet_id);
+      if (oui(d.actif) && !thomasActif(db, p.id)) erreur('Ajoutez d’abord Thomas Lefevre à l’équipe comme collaborateur ou investigateur.');
+      p.commun_thomas = oui(d.actif) ? 'oui' : 'non';
+      noter(db, p.id, me.nom, 'Décision', 'Échanges avec Benoît ' + (oui(d.actif) ? 'activés.' : 'désactivés.'));
+      return { changes: ['projets', 'journal'] };
     },
     ordonnerAuteurs: function (db, me, d) {
       exigerAdmin(me);
@@ -574,7 +606,7 @@ var ProActifCore = (function () {
       var p = trouver(db.projets, t.projet_id), ctx = this;
       if (t.participant_id === me.id) {
         destinataires(db, t.projet_id, function (a) { return estInvestigateur(a.role) && a.participant_id !== me.id; }).forEach(function (x) {
-          ctx.mails.push({ a: x.email, sujet: '[PRO-actif] Tâche terminée : ' + t.titre,
+          ctx.mails.push({ a: x.email, sujet: '[CAP] Tâche terminée : ' + t.titre,
             corps: 'Bonjour ' + x.nom + ',\n\n' + me.nom + ' a terminé la tâche « ' + t.titre + ' » du projet « ' + p.titre + ' ».' +
               (t.resultat ? '\n\nSon message : ' + t.resultat : '') + '\n\nVous pouvez la valider dans l’onglet Tâches : ' + ctx.url + SIGNATURE });
         });
@@ -599,7 +631,7 @@ var ProActifCore = (function () {
       ouvrir(db, t.projet_id, vers, me, 'Aide sur la tâche « ' + t.titre + ' » : ' + msg, { tache_id: t.id });
       var p = trouver(db.projets, t.projet_id), ctx = this;
       destinataires(db, t.projet_id, function (a) { return estInvestigateur(a.role) && a.participant_id !== me.id; }).forEach(function (x) {
-        ctx.mails.push({ a: x.email, sujet: '[PRO-actif] Demande d’aide : ' + t.titre,
+        ctx.mails.push({ a: x.email, sujet: '[CAP] Demande d’aide : ' + t.titre,
           corps: 'Bonjour ' + x.nom + ',\n\n' + me.nom + ' demande de l’aide sur la tâche « ' + t.titre + ' » (projet « ' + p.titre + ' ») :\n\n' + msg +
             '\n\n' + (vers === 'Zita' ? 'La question m’est posée ; je réponds si je connais la réponse.' : 'Répondez dans l’onglet Échanges : ') + ' ' + ctx.url + SIGNATURE });
       });
@@ -665,9 +697,10 @@ var ProActifCore = (function () {
         if (restantes.length) erreur('Il reste ' + restantes.length + ' tâche(s) de recueil ou de traitement des données à terminer.');
       }
       if ((type === 'Poster' || type === 'Choix des revues') && !resultats) erreur('Attendez que les résultats soient sortis.');
-      if (type === 'Rédaction article' && !texte(d.revue)) erreur('Choisissez la revue.');
+      if (type === 'Rédaction article' && !texte(d.revue) && !p.revue_choisie) erreur('Choisissez la revue.');
       if (demandeOuverte(db, p.id, type) && type !== 'Poster') erreur('Une demande de ce type est déjà en cours.');
       var t = texte(d.texte, 6000);
+      var reviews = texte(d.reviews_texte, 30000);
       var changes = ['demandes'];
       if (type === 'Poster') {
         if (d.choix === 'non') { p.poster_choix = 'non'; noter(db, p.id, me.nom, 'Décision', 'Pas de poster.'); return { changes: ['projets', 'journal'] }; }
@@ -686,12 +719,24 @@ var ProActifCore = (function () {
           (p.poster_format ? ' (' + p.poster_format + ')' : '') + (t ? '\nRemarques à intégrer : ' + t : '');
       }
       if (type === 'Rédaction article') {
-        var c = trouver(db.cibles, d.revue);
+        var c = trouver(db.cibles, texte(d.revue) || p.revue_choisie);
         if (!c || c.projet_id !== p.id) erreur('Revue introuvable.');
         db.cibles.forEach(function (x) { if (x.projet_id === p.id && x.statut === 'Choisie') x.statut = 'Proposée'; });
         c.statut = 'Choisie'; p.revue_choisie = c.id;
-        t = (d.mode === 'forme' ? 'Ajuster la forme de l’article existant' : 'Rédiger l’article') + ' pour ' + c.revue +
-          ', selon les consignes aux auteurs de la revue.' + (t ? '\nConsignes : ' + t : '');
+        if (d.mode === 'version') {
+          // Nouvelle version : Zita intègre les reviews des reviewers et les commentaires, et rédige la réponse point par point.
+          var docs = (d.reviews || []).map(function (id) { return trouver(db.documents, id); })
+            .filter(function (x) { return x && x.projet_id === p.id; });
+          t = 'Nouvelle version de l’article pour ' + c.revue + ', selon les consignes aux auteurs de la revue.\n' +
+            'Intégrer directement chaque remarque des reviewers et rédiger la réponse aux reviewers point par point.' +
+            (docs.length ? '\nReviews : ' + docs.map(function (x) { return x.titre + (x.lien ? ' (' + x.lien + ')' : x.fichier_id ? ' (fichier ' + x.fichier_id + ')' : ''); }).join(' ; ') : '') +
+            (reviews ? '\nReviews collées :\n' + reviews : '') +
+            (t ? '\nCommentaires des investigateurs : ' + t : '');
+          if (!docs.length && !reviews && !texte(d.texte)) erreur('Ajoutez les reviews ou des commentaires.');
+        } else {
+          t = (d.mode === 'forme' ? 'Ajuster la forme de l’article existant' : 'Rédiger l’article') + ' pour ' + c.revue +
+            ', selon les consignes aux auteurs de la revue.' + (t ? '\nConsignes : ' + t : '');
+        }
         changes.push('cibles', 'projets');
       }
       ouvrir(db, p.id, type, me, t || type + ' demandé(e).');
@@ -761,8 +806,13 @@ var ProActifCore = (function () {
       var admin = estAdmin(me);
       if (!d.projet_id) { exigerAdmin(me); }
       else exiger(db, me, d.projet_id, 'collaborateur');
-      var type = dans(['Question', 'Zita', 'Relecture de thèse', 'Analyse'], d.type, 'Question');
+      var type = dans(['Question', 'Zita', 'Benoît', 'Relecture de thèse', 'Analyse'], d.type, 'Question');
       if (type === 'Analyse' && !admin) erreur('Passez par l’onglet Résultats.');
+      if (type === 'Benoît') {
+        var pb = projetOu(db, d.projet_id);
+        exiger(db, me, pb.id, 'investigateur');
+        if (pb.commun_thomas !== 'oui' || !thomasActif(db, pb.id)) erreur('Les échanges avec Benoît ne sont pas activés sur ce projet.');
+      }
       var t = texte(d.texte, 4000), lien = texte(d.lien, 1000);
       if (!t && !lien) erreur('Le message est vide.');
       ouvrir(db, d.projet_id || '', type, me, t, { lien: lien });
@@ -778,7 +828,7 @@ var ProActifCore = (function () {
         var a = q.auteur_id && q.auteur_id !== me.id ? emailParticipant(db, q.projet_id, q.auteur_id) : '';
         if (a) {
           var p = trouver(db.projets, q.projet_id);
-          this.mails.push({ a: a, sujet: '[PRO-actif] Réponse : ' + (p ? p.titre : q.type),
+          this.mails.push({ a: a, sujet: '[CAP] Réponse : ' + (p ? p.titre : q.type),
             corps: 'Bonjour ' + q.auteur + ',\n\nMarie-Pauline Talabard a répondu à votre message' + (p ? ' sur le projet « ' + p.titre + ' »' : '') + ' :\n\n' +
               q.reponse + '\n\nVotre message : ' + q.texte + '\n\n' + this.url + SIGNATURE });
         }
@@ -835,7 +885,7 @@ var ProActifCore = (function () {
       else if (j === null && depuis(t.maj) >= 14 && depuis(t.dernier_rappel) >= 14) motif = 'n’a pas avancé depuis deux semaines';
       if (!motif) return;
       t.dernier_rappel = ref; ch.taches = 1;
-      mails.push({ a: a, sujet: '[PRO-actif] Rappel : ' + t.titre,
+      mails.push({ a: a, sujet: '[CAP] Rappel : ' + t.titre,
         corps: 'Bonjour ' + nomParticipant(db, t.participant_id) + ',\n\nLa tâche « ' + t.titre + ' » (projet « ' + p.titre + ' ») ' + motif + '.\n\n' +
           'Si elle est faite, marquez-la comme terminée dans l’onglet Tâches. Si vous bloquez, utilisez « Demander de l’aide » ou répondez à ce mail.\n' + url + SIGNATURE });
     });
@@ -848,7 +898,7 @@ var ProActifCore = (function () {
       if (!dest.length) return;
       e.dernier_rappel = ref; ch.echeances = 1;
       dest.forEach(function (x) {
-        mails.push({ a: x.email, sujet: '[PRO-actif] Échéance proche : ' + e.evenement,
+        mails.push({ a: x.email, sujet: '[CAP] Échéance proche : ' + e.evenement,
           corps: 'Bonjour ' + x.nom + ',\n\n« ' + e.evenement + ' » (projet « ' + p.titre + ' ») ' +
             (j < 0 ? 'est dépassée depuis ' + (-j) + ' jour(s)' : j === 0 ? 'tombe aujourd’hui' : 'tombe le ' + dateFr(e.date) + ', dans ' + j + ' jour(s)') +
             ', et ce n’est pas encore marqué comme fait.\n\n' + url + SIGNATURE });
@@ -862,7 +912,7 @@ var ProActifCore = (function () {
       if (!u || u.role === 'admin') return;
       var a = emailParticipant(db, q.projet_id, q.auteur_id); if (!a) return;
       var p = trouver(db.projets, q.projet_id);
-      mails.push({ a: a, sujet: '[PRO-actif] Réponse de Zita' + (p ? ' : ' + p.titre : ''),
+      mails.push({ a: a, sujet: '[CAP] Réponse de Zita' + (p ? ' : ' + p.titre : ''),
         corps: 'Bonjour ' + q.auteur + ',\n\nVotre message : ' + q.texte + '\n\nMa réponse :\n' + q.reponse + '\n\n' + url + SIGNATURE });
     });
     return { mails: mails, changes: Object.keys(ch) };
@@ -875,7 +925,7 @@ var ProActifCore = (function () {
       var me = identifier(db, req.code, hash);
       var fn = ACTIONS[req.action];
       if (!fn) erreur('Action inconnue.');
-      var ctx = { _hash: hash, _stockage: stockage, mails: [], url: url || 'https://mariepop.github.io/pro-actif/' };
+      var ctx = { _hash: hash, _stockage: stockage, mails: [], url: url || 'https://mariepop.github.io/cap-recherche/' };
       var r = fn.call(ctx, db, me, req.donnees || {});
       if (r.brut) return { reponse: { ok: true, fichier: r.brut }, changes: [], mails: [] };
       var rep = { ok: true, etat: etat(db, me) };
@@ -905,7 +955,7 @@ var ProActifCore = (function () {
 if (typeof module !== 'undefined') module.exports = ProActifCore;
 
 /*
- * PRO-actif — serveur Google Apps Script.
+ * CAP-Recherche — serveur Google Apps Script.
  * À coller dans Extensions > Apps Script du Google Sheet « PRO-actif — données »,
  * avec le fichier core.gs (copie de core.js).
  *
@@ -984,7 +1034,7 @@ var STOCKAGE_ = {
   enregistrer: function (nom, mime, base64, projetId) {
     var blob = Utilities.newBlob(Utilities.base64Decode(base64), mime, nom);
     var f = dossier_().createFile(blob);
-    f.setDescription('PRO-actif · ' + projetId);
+    f.setDescription('CAP-Recherche · ' + projetId);
     return f.getId();
   },
   lire: function (driveId) {
@@ -1014,14 +1064,14 @@ function doPost(e) {
 
 // Adresse de la plateforme, citée dans les mails de Zita.
 function url_() {
-  return PropertiesService.getScriptProperties().getProperty('URL_PLATEFORME') || 'https://mariepop.github.io/pro-actif/';
+  return PropertiesService.getScriptProperties().getProperty('URL_PLATEFORME') || 'https://mariepop.github.io/cap-recherche/';
 }
 
-// Mails de Zita : envoyés depuis le compte Google de MPT, au nom de « Zita · PRO-actif ».
+// Mails de Zita : envoyés depuis le compte Google de MPT, au nom de « Zita · CAP-Recherche ».
 function envoyer_(mails) {
   (mails || []).forEach(function (m) {
     try {
-      MailApp.sendEmail({ to: m.a, subject: m.sujet, body: m.corps, name: 'Zita · PRO-actif' });
+      MailApp.sendEmail({ to: m.a, subject: m.sujet, body: m.corps, name: 'Zita · CAP-Recherche' });
     } catch (e) {
       Logger.log('Mail non envoyé à ' + m.a + ' : ' + e.message);
     }
@@ -1050,7 +1100,7 @@ function installerRappels_() {
 }
 
 function doGet() {
-  return repondre_({ ok: true, service: 'PRO-actif' });
+  return repondre_({ ok: true, service: 'CAP-Recherche' });
 }
 
 /** À exécuter une fois après une mise à jour : crée les onglets manquants et autorise le Drive (sans changer de code). */
