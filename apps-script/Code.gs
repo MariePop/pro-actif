@@ -65,20 +65,26 @@ function ecrire_(db, tables) {
   });
 }
 
-// Fichiers déposés (figures, documents) : dossier privé « PRO-actif — fichiers » du Drive de MPT.
-function dossier_() {
-  var props = PropertiesService.getScriptProperties();
-  var id = props.getProperty('DOSSIER');
-  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
-  var d = DriveApp.createFolder('PRO-actif — fichiers');
-  props.setProperty('DOSSIER', d.getId());
+// Fichiers déposés : un dossier par projet dans « Médecine > Etudes en cours » du Drive de MPT.
+// (Propriété DOSSIER_ETUDES pour changer de dossier racine.)
+var ETUDES_EN_COURS_ = '1w-dhUSiTldJ-_JY7qAZ0s46kYFOPc7Gc';
+function racine_() {
+  var id = PropertiesService.getScriptProperties().getProperty('DOSSIER_ETUDES') || ETUDES_EN_COURS_;
+  return DriveApp.getFolderById(id);
+}
+function dossierProjet_(p) {
+  if (p.dossier_drive) { try { return DriveApp.getFolderById(p.dossier_drive); } catch (e) {} }
+  var racine = racine_(), nom = String(p.titre || p.id).replace(/[\/:*?"<>|]/g, '-').slice(0, 120);
+  var it = racine.getFoldersByName(nom);
+  var d = it.hasNext() ? it.next() : racine.createFolder(nom);
+  p.dossier_drive = d.getId();
   return d;
 }
 var STOCKAGE_ = {
-  enregistrer: function (nom, mime, base64, projetId) {
+  enregistrer: function (nom, mime, base64, projet) {
     var blob = Utilities.newBlob(Utilities.base64Decode(base64), mime, nom);
-    var f = dossier_().createFile(blob);
-    f.setDescription('CAP-Recherche · ' + projetId);
+    var f = dossierProjet_(projet).createFile(blob);
+    f.setDescription('CAP-Recherche · ' + projet.titre);
     return f.getId();
   },
   lire: function (driveId) {
@@ -137,10 +143,25 @@ function rappelsQuotidiens() {
   }
 }
 
-/** Installe le déclencheur quotidien (8 h) des rappels, une seule fois. */
+/** Lancé toutes les heures : tâches entrées par Zita dans le Sheet et réponses de Zita (mail avec le contexte). */
+function notificationsZita() {
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(30000);
+  try {
+    var db = lire_();
+    var r = ProActifCore.rappels(db, url_(), null, true);
+    if (r.changes.length) ecrire_(db, r.changes);
+    envoyer_(r.mails);
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+/** Installe les déclencheurs : rappels chaque jour à 8 h, notifications toutes les heures. */
 function installerRappels_() {
-  var deja = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'rappelsQuotidiens'; });
-  if (!deja) ScriptApp.newTrigger('rappelsQuotidiens').timeBased().everyDays(1).atHour(8).create();
+  var noms = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
+  if (noms.indexOf('rappelsQuotidiens') < 0) ScriptApp.newTrigger('rappelsQuotidiens').timeBased().everyDays(1).atHour(8).create();
+  if (noms.indexOf('notificationsZita') < 0) ScriptApp.newTrigger('notificationsZita').timeBased().everyHours(1).create();
 }
 
 function doGet() {
@@ -152,9 +173,9 @@ function mettreAJour() {
   var db = lire_();
   ProActifCore.migrer(db);
   ecrire_(db, Object.keys(ProActifCore.TABLES));
-  dossier_();
+  racine_();
   installerRappels_();
-  Logger.log('Onglets à jour, équipes converties, dossier de fichiers prêt, rappels quotidiens installés (8 h).');
+  Logger.log('Onglets à jour, Drive « Etudes en cours » accessible, rappels (8 h) et notifications (toutes les heures) installés.');
 }
 
 /** À exécuter une seule fois : crée les onglets et le compte MPT. */
@@ -169,7 +190,7 @@ function initialiser() {
   }
   admin.code_hash = hash_(code);
   ecrire_(db, tables);
-  dossier_();
+  racine_();
   installerRappels_();
   Logger.log('Code MPT (à garder, il ne sera plus affiché) : ' + code);
 }

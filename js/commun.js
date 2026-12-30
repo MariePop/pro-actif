@@ -70,7 +70,10 @@ window.PA = (function () {
   function de(table, pid) { return (S.etat[table] || []).filter(function (r) { return r.projet_id === pid; }); }
   function ligne(table, id) { return (S.etat[table] || []).filter(function (r) { return r.id === id; })[0]; }
   function parNum(champ) { return function (a, b) { return (parseFloat(a[champ]) || 99) - (parseFloat(b[champ]) || 99); }; }
-  function nomDe(id) { var u = (S.etat.participants || []).filter(function (x) { return x.id === id; })[0]; return u ? u.nom : ''; }
+  function nomDe(id) {
+    var u = (S.etat.participants || []).filter(function (x) { return x.id === id; })[0]; if (u) return u.nom;
+    var a = (S.etat.auteurs || []).filter(function (x) { return x.id === id; })[0]; return a ? a.nom : '';
+  }
   function niveau(p) { return { collaborateur: 3, investigateur: 5, admin: 9 }[p.droit] || 0; }
   function investigateur(p) { return niveau(p) >= 5; }
   function initiales(nom) { return String(nom || '?').split(/[\s-]+/).filter(Boolean).map(function (m) { return m[0]; }).slice(0, 2).join('').toUpperCase(); }
@@ -221,6 +224,10 @@ window.PA = (function () {
       }
     });
     (S.etat.participants || []).forEach(function (u) { if (u.role === 'admin' && !vus[u.id]) l.push({ v: u.id, n: 'MPT' }); });
+    // Membres sans accès à CAP : ils reçoivent la tâche et les rappels par mail.
+    de('auteurs', pid).forEach(function (a) {
+      if (!a.participant_id && a.email) l.push({ v: a.id, n: a.nom + ' · sans accès (par mail)' });
+    });
     return l;
   }
   var FORMES = {
@@ -249,15 +256,16 @@ window.PA = (function () {
       { n: 'titre', l: 'Tâche', requis: true },
       { n: 'participant_id', l: 'Pour', liste: listeParticipantsProjet(r.projet_id), requis: true, demi: true }, { n: 'echeance', l: 'Pour le', t: 'date', demi: true },
       { n: 'categorie', l: 'Type', liste: L.categoriesTache, aide: 'L’analyse se lance quand toutes les tâches de recueil / traitement des données sont terminées.' },
-      { n: 'details', l: 'Explications', t: 'textarea', ph: 'Ce qu’il faut faire, où trouver les fichiers, ce qu’on attend…' }]; },
-      note: 'Zita envoie la tâche par mail à la personne, répond à ses questions quand elle connaît la réponse, et la relance si la tâche n’avance pas.' },
+      { n: 'details', l: 'Contexte et consignes', t: 'textarea', ph: 'Pourquoi cette tâche, ce qu’il faut faire, ce qu’on attend…' },
+      { n: 'lien', l: 'Lien (site de lecture, dossier Drive…)', t: 'url', ph: 'https://' }]; },
+      note: 'Zita envoie la tâche par mail à la personne, avec le contexte et le lien, répond à ses questions quand elle connaît la réponse, et la relance si la tâche n’avance pas.' },
     biblio: { titre: 'Article de la bibliographie', champs: function () { return [
       { n: 'titre', l: 'Titre', requis: true },
       { n: 'auteurs', l: 'Auteurs', t: 'textarea' },
       { n: 'revue', l: 'Revue', demi: true }, { n: 'annee', l: 'Année', demi: true },
       { n: 'pmid', l: 'PMID', demi: true }, { n: 'doi', l: 'DOI', demi: true },
       { n: 'impact', l: 'Impact factor', demi: true }, { n: 'mien', l: 'Article du service', t: 'case', demi: true },
-      { n: 'note', l: 'Ce qu’on en retient', t: 'textarea' }]; } },
+      { n: 'note', l: 'Ce qu’on en retient', t: 'textarea' }].concat(admin() ? [{ n: 'inclus', l: 'Inclus dans la bibliographie de l’article', t: 'case' }] : []); } },
     amendements: { titre: 'Amendement au protocole', champs: function () { return [
       { n: 'motif', l: 'Motif', requis: true, ph: 'Ajout d’un lecteur, changement de critère…' },
       { n: 'resume', l: 'Ce qui change', t: 'textarea', grand: true },
@@ -272,21 +280,6 @@ window.PA = (function () {
         { n: 'statut', l: 'Statut', liste: L.statutsEcheance, demi: true }, { n: 'source', l: 'Source', liste: L.sources, demi: true },
         { n: 'lien', l: 'Lien (appel à communications, mail…)', t: 'url', ph: 'https://' },
         { n: 'notes', l: 'Notes', t: 'textarea', ph: 'Date à vérifier…' }]); } },
-    taches: { titre: 'Tâche', champs: function (L, r) { return [
-      { n: 'titre', l: 'Tâche', requis: true },
-      { n: 'participant_id', l: 'Pour', liste: listeParticipantsProjet(r.projet_id), demi: true }, { n: 'echeance', l: 'Pour le', t: 'date', demi: true },
-      { n: 'details', l: 'Détails', t: 'textarea' },
-      { n: 'statut', l: 'Statut', liste: L.statutsTache },
-      { n: 'resultat', l: 'Résultat / remarque', t: 'textarea' }]; } },
-    biblio: { titre: 'Article de la bibliographie', champs: function () {
-      var c = [
-        { n: 'titre', l: 'Titre', requis: true },
-        { n: 'auteurs', l: 'Auteurs', t: 'textarea' },
-        { n: 'revue', l: 'Revue', demi: true }, { n: 'annee', l: 'Année', demi: true },
-        { n: 'pmid', l: 'PMID', demi: true }, { n: 'doi', l: 'DOI', demi: true },
-        { n: 'note', l: 'Ce qu’on en retient', t: 'textarea' }];
-      if (admin()) c.push({ n: 'inclus', l: 'Inclus dans la bibliographie de l’article', t: 'case' }, { n: 'mien', l: 'Fait partie de ma bibliographie', t: 'case' });
-      return c; } },
     resultats: { titre: 'Résultat', fichier: true, champs: function (L) { return [
       { n: 'titre', l: 'Titre', requis: true },
       { n: 'type', l: 'Type', liste: L.typesResultat, demi: true }, { n: 'ordre', l: 'Ordre', t: 'number', demi: true },

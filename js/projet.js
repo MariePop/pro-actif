@@ -26,14 +26,18 @@
     S.projetOuvert = null;
     if (sansHistorique) { history.replaceState(null, '', location.pathname + location.search); PA.depuisAdresse(); }
     else location.hash = '';
+    PA.rendre();
   };
   PA.depuisAdresse = function () {
     if (!S.etat) return;
     var m = location.hash.match(/^#\/p\/([^/]+)\/?([a-z]*)/);
     var p = m ? PA.projet(decodeURIComponent(m[1])) : null;
     if (!p) {
+      var revenu = !!S.projetOuvert;
+      document.title = 'CAP';
       S.projetOuvert = null;
       $('vue-projet').hidden = true; $('vue-accueil').hidden = false;
+      if (revenu) PA.rendre(); // les nouveautés vues disparaissent de l'accueil
       return;
     }
     var change = S.projetOuvert !== p.id || S.onglet !== (m[2] || 'apercu');
@@ -43,6 +47,11 @@
     $('bandeau-demo-p').hidden = !PA.DEMO;
     PA.rendreProjet();
     if (change) window.scrollTo(0, 0);
+    // Projet ouvert : ses nouveautés sont vues.
+    if (p.nouveau === 'oui') {
+      p.nouveau = 'non';
+      PA.appeler('vu', { id: p.id }, { discret: true }).catch(function () {});
+    }
   };
   window.addEventListener('hashchange', PA.depuisAdresse);
   $('vue-projet').addEventListener('click', function (e) { if (e.target.closest('[data-retour]')) PA.fermerProjet(); });
@@ -285,6 +294,7 @@
       '<div class="tache-txt"><strong>' + esc(t.titre) + '</strong> <span class="puce ' + etat + '">' + esc(t.statut) + '</span>' +
       '<div class="sec">' + esc(['Pour ' + (PA.nomDe(t.participant_id) || '?') + (moi ? ' (vous)' : ''), t.echeance ? 'le ' + PA.dateCourte(t.echeance) + (ouverte ? ' · ' + PA.delai(t.echeance) : '') : '', t.categorie].filter(Boolean).join(' · ')) + '</div>' +
       (t.details ? '<div class="texte petit">' + PA.paragraphes(t.details) + '</div>' : '') +
+      (PA.lienSur(t.lien) ? '<p><a class="btn btn-petit" href="' + esc(t.lien) + '" target="_blank" rel="noopener noreferrer">Ouvrir le lien de la tâche ↗</a></p>' : '') +
       (t.statut === 'Aide demandée' && t.aide ? '<div class="resultat-tache aide"><span class="etiquette">Aide demandée</span>' + PA.paragraphes(t.aide) + '</div>' : '') +
       (t.resultat ? '<div class="resultat-tache"><span class="etiquette">Message</span>' + PA.paragraphes(t.resultat) + '</div>' : '') +
       listeFichiers(t.id) +
@@ -923,7 +933,8 @@
       { n: 'liens', l: 'Liens de travail', t: 'textarea', ph: 'Un lien par ligne, éventuellement « Nom | https://… » (dossier Drive, données…)' },
       { n: 'aveugle', l: 'Lecture en aveugle en cours', t: 'case' }], p) +
       '<input type="hidden" name="porteur" value="' + esc(p.porteur || '') + '">' +
-      '<p class="muted petit">L’équipe (investigateurs, collaborateurs, co-auteurs) se gère dans l’Aperçu du projet. Aucune donnée de patient : ni nom, ni IPP, ni date de naissance, ni numéro d’examen.</p>';
+      '<p class="muted petit">L’équipe (investigateurs, collaborateurs, co-auteurs) se gère dans l’Aperçu du projet. Un projet qui n’est plus d’actualité : statut « Abandonné » (il passe dans Archivés) ou suppression. Aucune donnée de patient : ni nom, ni IPP, ni date de naissance, ni numéro d’examen.</p>' +
+      (nouveau ? '' : '<p><button type="button" class="btn btn-petit danger" data-supprimer-projet>Supprimer le projet</button></p>');
     PA.fenetre(nouveau ? 'Nouveau projet' : 'Modifier le projet', h, function (form) {
       var d = PA.valeurs(form); d.id = p.id || '';
       return PA.appeler('enregistrerProjet', d).then(function (rep) {
@@ -931,6 +942,13 @@
         PA.toast('Projet enregistré');
       });
     }, { large: true });
+    var sup = document.querySelector('#fenetre-contenu [data-supprimer-projet]');
+    if (sup) sup.addEventListener('click', function () {
+      if (!confirm('Supprimer « ' + p.titre + ' » de CAP ?\n\nL’équipe, les tâches, les documents et les échanges du projet seront retirés de CAP. Les fichiers du Drive ne sont pas touchés. C’est définitif.')) return;
+      PA.appeler('supprimerProjet', { id: p.id }).then(function () {
+        PA.fermerFenetre(); PA.fermerProjet(); PA.rendre(); PA.toast('Projet supprimé');
+      }).catch(PA.echec);
+    });
   };
 
   // ================= Carnet d'adresses et comptes (MPT) =================

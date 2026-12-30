@@ -71,7 +71,8 @@
     { id: 'overview', nom: 'Overview' },
     { id: 'sigaps', nom: 'SIGAPS', admin: true }
   ];
-  function archive(p) { return p.statut === 'Publié'; }
+  function archive(p) { return p.statut === 'Publié' || p.statut === 'Abandonné'; }
+  function nouveau(p) { return p.nouveau === 'oui'; }
   $('filtres').addEventListener('click', function (ev) {
     var b = ev.target.closest('[data-filtre]'); if (!b) return;
     S.filtre = b.getAttribute('data-filtre'); PA.rendre();
@@ -130,12 +131,13 @@
     if (oui(p.aveugle)) flags += '<span class="puce aveugle">Aveugle</span>';
     if (attente && PA.investigateur(p)) flags += '<span class="puce info">' + attente + ' à traiter</span>';
     var cls = j === null ? '' : j < 0 ? 'retard' : j <= 14 ? 'urgent' : j <= 45 ? 'bientot' : '';
-    return '<article class="carte" data-projet="' + esc(p.id) + '" tabindex="0">' +
-      '<div class="carte-haut"><span class="surtitre">' + esc(p.type) + '</span>' +
+    return '<article class="carte' + (nouveau(p) ? ' nouveau' : '') + '" data-projet="' + esc(p.id) + '" tabindex="0">' +
+      '<div class="carte-haut"><span class="surtitre">' + (nouveau(p) ? '<span class="puce neuf">Nouveau</span> ' : '') + esc(p.type) + '</span>' +
       '<span class="carte-outils">' + (deplacable ? '<span class="poignee" title="Déplacer" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg></span>' : '') +
       '<button class="epingle' + (epingle(p) ? ' actif' : '') + '" data-epingle="' + esc(p.id) + '" title="' + (epingle(p) ? 'Désépingler' : 'Épingler en haut') + '" aria-label="Épingler">' +
       '<svg viewBox="0 0 24 24" width="16" height="16" fill="' + (epingle(p) ? 'currentColor' : 'none') + '" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/></svg></button></span></div>' +
       '<h3>' + esc(p.titre) + '</h3>' +
+      (nouveau(p) && p.nouveaute ? '<p class="carte-neuf">' + esc(p.nouveaute) + '</p>' : '') +
       '<p class="carte-etape">' + esc(p.etape || '—') + '</p>' +
       '<div class="carte-prog"' + info([p.statut, Math.round(PA.avancement(p) * 100) + ' % des étapes']) + '><span style="width:' + Math.round(PA.avancement(p) * 100) + '%"></span></div>' +
       '<div class="carte-bas"><span class="puce point ' + couleurStatut(p.statut) + '">' + esc(p.statut) + '</span>' +
@@ -155,8 +157,11 @@
 
   function vueCartes(archives) {
     var liste = S.etat.projets.filter(function (p) { return archives ? archive(p) : !archive(p); });
-    if (!liste.length) return '<p class="vide">' + (archives ? 'Aucun projet publié pour l’instant.' : 'Aucun projet en cours.') + '</p>';
+    if (!liste.length) return '<p class="vide">' + (archives ? 'Aucun projet archivé (publié ou abandonné) pour l’instant.' : 'Aucun projet en cours.') + '</p>';
     if (archives) return '<div class="cartes">' + liste.sort(function (a, b) { return String(b.maj).localeCompare(String(a.maj)); }).map(function (p) { return carte(p, false); }).join('') + '</div>';
+    // Nouveautés depuis la dernière visite : en tête, une seule fois.
+    var neufs = liste.filter(nouveau).sort(function (a, b) { return String(b.activite).localeCompare(String(a.activite)); });
+    liste = liste.filter(function (p) { return !nouveau(p); });
     var epingles = liste.filter(epingle).sort(function (a, b) { return rangOrdre(a) - rangOrdre(b); });
     var reste = liste.filter(function (p) { return !epingle(p); });
     var proches = reste.filter(function (p) {
@@ -166,9 +171,10 @@
     var autres = reste.filter(function (p) { return proches.indexOf(p) < 0; })
       .sort(function (a, b) { return (a.statut === 'En pause') - (b.statut === 'En pause') || rangOrdre(a) - rangOrdre(b); });
     var h = '';
+    if (neufs.length) h += '<h2 class="groupe">Nouveautés <span class="muted">· depuis votre dernière visite du projet</span></h2><div class="cartes">' + neufs.map(function (p) { return carte(p, false); }).join('') + '</div>';
     if (epingles.length) h += '<h2 class="groupe">Épinglés</h2><div class="cartes triable" data-groupe="epingles">' + epingles.map(function (p) { return carte(p, true); }).join('') + '</div>';
     if (proches.length) h += '<h2 class="groupe">Échéance proche <span class="muted">· moins de ' + JOURS_PROCHE + ' jours ou dépassée</span></h2><div class="cartes">' + proches.map(function (p) { return carte(p, false); }).join('') + '</div>';
-    h += '<h2 class="groupe">' + (epingles.length || proches.length ? 'Autres projets' : 'Projets') + ' <span class="muted">· glisser pour réordonner</span></h2>' +
+    h += '<h2 class="groupe">' + (neufs.length || epingles.length || proches.length ? 'Autres projets' : 'Projets') + ' <span class="muted">· glisser pour réordonner</span></h2>' +
       '<div class="cartes triable" data-groupe="autres">' + autres.map(function (p) { return carte(p, true); }).join('') + '</div>';
     return h;
   }
